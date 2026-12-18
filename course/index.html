@@ -1,0 +1,198 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>커리큘럼 · OpenCode SDK로 배우는 Agent Engineering</title>
+<link rel="stylesheet" href="assets/course.css">
+</head>
+<body>
+<div class="layout">
+<nav class="sidebar" aria-label="과정 목차"></nav>
+<main><div class="content">
+
+<section class="hero">
+  <div class="eyebrow">SELF-STUDY CURRICULUM</div>
+  <h1>OpenCode SDK로 배우는<br>Agent Engineering</h1>
+  <p>에이전트를 “프롬프트”가 아니라 <strong>시스템</strong>으로 이해합니다. 패턴과 아키텍처 이론을 먼저 세우고, OpenCode라는 실제 하네스의 구조를 해부한 뒤, TypeScript로 직접 구현합니다.</p>
+  <div class="chips">
+    <span class="chip">7개 모듈</span>
+    <span class="chip">이론·아키텍처 중심</span>
+    <span class="chip">실습 과제 19개 + 캡스톤</span>
+    <span class="chip">TypeScript</span>
+    <span class="chip">기준: @opencode/sdk 2.6.3</span>
+  </div>
+</section>
+
+<div class="progress-box" data-course-progress>
+  <strong>내 진행률</strong>
+  <div class="bar"><i></i></div>
+  <span>0 / 7 모듈 완료</span>
+</div>
+
+<h2 id="about">이 과정에 대하여</h2>
+<p>에이전트 엔지니어링은 “모델에게 무엇을 말할까”보다 넓은 질문을 다룹니다. <strong>모델을 둘러싼 루프·도구·컨텍스트·권한·상태를 어떻게 설계해야 신뢰할 수 있는 시스템이 되는가</strong>입니다. 이 과정은 그 질문을 네 개의 주제로 나누어 답합니다.</p>
+
+<div class="grid c2">
+  <div class="card"><span class="tag">주제 1</span><h4>Agent Engineering이란 무엇인가</h4><p>에이전트의 정의, 워크플로와의 차이, 자율성 스펙트럼, 그리고 프롬프트·컨텍스트·하네스 엔지니어링의 관계.</p></div>
+  <div class="card"><span class="tag">주제 2</span><h4>Agent 패턴 / Orchestration 패턴</h4><p>단일 에이전트의 추론·행동 패턴과, 여러 에이전트를 조율하는 구조. 언제 쓰고 언제 쓰지 말아야 하는가.</p></div>
+  <div class="card"><span class="tag">주제 3</span><h4>에이전트 아키텍처</h4><p>루프, 컨텍스트 조립, 도구 런타임, 권한, 상태와 내구성, 확장점 — 하네스를 이루는 구성 요소와 그 사이의 계약.</p></div>
+  <div class="card"><span class="tag">주제 4</span><h4>OpenCode와 OpenCode SDK의 아키텍처</h4><p>앞의 이론이 실제 제품에서 어떤 설계 결정으로 나타나는지. 서버·세션·이벤트·플러그인, 그리고 임베디드 SDK.</p></div>
+</div>
+
+<div class="grid c3">
+  <div class="card"><h4>대상</h4><p>TypeScript로 백엔드나 도구를 만들어 본 개발자. LLM API를 한 번쯤 호출해 본 경험이 있으면 충분합니다.</p></div>
+  <div class="card"><h4>선수 지식</h4><p>async/await, 제네릭 등 TypeScript 기본. HTTP와 이벤트 스트림 개념. 에이전트 프레임워크 경험은 필요 없습니다.</p></div>
+  <div class="card"><h4>학습 방식</h4><p>모듈마다 이론 → 다이어그램 → 자가 점검 → 실습 과제 순서. 과제는 설계 과제와 구현 과제를 섞었습니다.</p></div>
+</div>
+
+<h2 id="version">기준 버전과 범위</h2>
+<div class="callout warn">
+  <span class="label">먼저 읽기 · OpenCode는 두 세대가 공존한다</span>
+  <p>2026-12-18 기준 npm에는 두 계열의 패키지가 있습니다. 이 과정은 <strong>현재 공식 문서가 설명하는 V2</strong>를 기준으로 합니다.</p>
+  <div class="table-wrap"><table>
+    <thead><tr><th></th><th>V1 (레거시)</th><th>V2 (이 과정의 기준)</th></tr></thead>
+    <tbody>
+      <tr><td>SDK 패키지</td><td><code>@opencode-ai/sdk</code> 1.19.x</td><td><code>@opencode/sdk</code> 2.6.3</td></tr>
+      <tr><td>진입점</td><td><code>createOpencode()</code></td><td><code>OpenCode.create()</code></td></tr>
+      <tr><td>구동 방식</td><td><code>opencode serve</code> 프로세스를 띄우고 HTTP로 접속</td><td>서버를 <strong>프로세스 안에</strong> 조립 (HTTP 리스너 없음)</td></tr>
+      <tr><td>CLI 패키지</td><td><code>opencode-ai</code></td><td><code>@opencode/cli</code></td></tr>
+    </tbody>
+  </table></div>
+  <p>두 세대의 CLI는 모두 <code>opencode</code> 명령을 쓰고 설정 위치도 공유합니다. 실습은 임베디드 SDK만 사용하므로 <strong>CLI를 새로 설치하거나 교체할 필요가 없습니다.</strong> V1과 V2의 구조 차이는 <a href="05-opencode-architecture.html">모듈 05</a>와 <a href="06-opencode-sdk.html">모듈 06</a>에서 아키텍처 비교 소재로 다룹니다.</p>
+</div>
+<div class="callout verified">
+  <span class="label">자료의 근거</span>
+  <p>OpenCode 관련 서술은 공식 문서(<code>opencode.ai/docs</code>)와 배포된 패키지의 타입 정의를 근거로 했고, <code>✓ 실행 검증됨</code> 표시가 붙은 코드는 <code>@opencode/sdk</code> 2.6.3 · Node.js 24.20 · Linux에서 직접 실행해 확인했습니다. 문서에 없고 실행으로만 관찰한 동작은 본문에 “관찰”이라고 표시했습니다. V2는 빠르게 바뀌고 있으므로 버전이 다르면 공식 문서를 우선하세요.</p>
+</div>
+
+<h2 id="roadmap">학습 로드맵</h2>
+<figure class="diagram">
+  <div class="lanes">
+    <div class="lane"><div class="name">이론<br>무엇을·왜</div>
+      <div class="flow">
+        <div class="node accent"><b>01</b><small>Agent Engineering</small></div><div class="arrow">→</div>
+        <div class="node accent"><b>02</b><small>Agent 패턴</small></div><div class="arrow">→</div>
+        <div class="node accent"><b>03</b><small>Orchestration 패턴</small></div><div class="arrow">→</div>
+        <div class="node accent"><b>04</b><small>에이전트 아키텍처</small></div>
+      </div></div>
+    <div class="lane"><div class="name">사례 해부<br>실제 설계</div>
+      <div class="flow">
+        <div class="node violet"><b>05</b><small>OpenCode 아키텍처</small></div><div class="arrow">→</div>
+        <div class="node violet"><b>06</b><small>OpenCode SDK 아키텍처</small></div>
+      </div></div>
+    <div class="lane"><div class="name">구현<br>직접 만든다</div>
+      <div class="flow">
+        <div class="node green wide"><b>07</b><small>패턴 구현 실습과 캡스톤</small></div>
+      </div></div>
+  </div>
+  <figcaption>01–04에서 세운 개념 틀을 05–06에서 실제 시스템에 대조하고, 07에서 코드로 옮긴다.</figcaption>
+</figure>
+
+<h2 id="modules">모듈</h2>
+<div class="module-list">
+  <a class="module" href="01-agent-engineering.html"><div class="no">01</div><div><h3>Agent Engineering이란 무엇인가</h3><p>에이전트의 정의와 자율성 스펙트럼, 프롬프트 → 컨텍스트 → 하네스로 넓어지는 엔지니어링 범위, 그리고 “언제 에이전트를 쓰지 말아야 하는가”.</p></div><div class="side">약 90분<b>실습 2</b></div></a>
+  <a class="module" href="02-agent-patterns.html"><div class="no">02</div><div><h3>Agent 패턴</h3><p>증강된 LLM에서 출발해 체이닝·라우팅·병렬화·평가자-최적화 워크플로와 ReAct·계획·성찰 같은 추론 패턴까지. 패턴별 비용과 실패 양상.</p></div><div class="side">약 120분<b>실습 2</b></div></a>
+  <a class="module" href="03-orchestration-patterns.html"><div class="no">03</div><div><h3>Agent Orchestration 패턴</h3><p>오케스트레이터-워커, 계층, 핸드오프, 파이프라인, 공유 상태. 멀티 에이전트의 본질인 컨텍스트 격리와 그 대가.</p></div><div class="side">약 120분<b>실습 2</b></div></a>
+  <a class="module" href="04-agent-architecture.html"><div class="no">04</div><div><h3>에이전트 아키텍처</h3><p>하네스의 해부: 에이전트 루프, 컨텍스트 조립, 도구 런타임, 권한 게이트, 상태와 내구성, 관측성, 확장점. 계층별 책임과 계약.</p></div><div class="side">약 150분<b>실습 2</b></div></a>
+  <a class="module" href="05-opencode-architecture.html"><div class="no">05</div><div><h3>OpenCode 아키텍처</h3><p>서버가 소유하고 클라이언트가 붙는 구조, Location·Session·Inbox·Event 도메인 모델, 선언형 에이전트와 권한 규칙, 플러그인.</p></div><div class="side">약 150분<b>실습 2</b></div></a>
+  <a class="module" href="06-opencode-sdk.html"><div class="no">06</div><div><h3>OpenCode SDK 아키텍처</h3><p>임베디드 호스트와 네트워크 클라이언트, 하나의 계약에서 생성되는 API, 프롬프트 수명주기, 이벤트 스트림, 권한 응답, 플러그인 주입.</p></div><div class="side">약 180분<b>실습 4</b></div></a>
+  <a class="module" href="07-capstone.html"><div class="no">07</div><div><h3>패턴 구현 실습과 캡스톤</h3><p>02–03의 패턴을 SDK 프리미티브에 대응시켜 구현하고, 이슈를 받아 계획·구현·검토까지 수행하는 작은 에이전트 하네스를 설계·제작한다.</p></div><div class="side">약 240분+<b>실습 5 + 캡스톤</b></div></a>
+</div>
+
+<h2 id="schedule">권장 일정 (4주)</h2>
+<div class="table-wrap"><table>
+  <thead><tr><th>주차</th><th>모듈</th><th>핵심 질문</th><th>이번 주 산출물</th></tr></thead>
+  <tbody>
+    <tr><td>1주</td><td>01 · 02</td><td>에이전트는 워크플로와 무엇이 다른가? 어떤 패턴이 어떤 문제에 맞는가?</td><td>분류 워크시트, 미니 에이전트 루프, 패턴 선택 설계서</td></tr>
+    <tr><td>2주</td><td>03 · 04</td><td>여러 에이전트를 언제 나누는가? 하네스는 무엇으로 이루어지는가?</td><td>오케스트레이션 설계서, 게이트·예산·로그를 갖춘 미니 하네스, ADR 1건</td></tr>
+    <tr><td>3주</td><td>05 · 06</td><td>OpenCode는 그 구성 요소를 어떻게 구현했는가? SDK는 무엇을 노출하는가?</td><td>내부 관찰 리포트, 선언형 에이전트 정의, SDK 실습 4종</td></tr>
+    <tr><td>4주</td><td>07</td><td>패턴을 실제 프리미티브로 어떻게 조립하는가?</td><td>패턴 구현 5종, 캡스톤 하네스와 설계 문서</td></tr>
+  </tbody>
+</table></div>
+
+<h2 id="labs">실습 과제 지도</h2>
+<p>과제는 세 종류입니다. <span class="chip accent">설계</span>는 문서 산출물, <span class="chip green">구현</span>은 TypeScript 코드, <span class="chip violet">관찰</span>은 실행 결과를 분석하는 과제입니다. OpenCode SDK를 쓰는 과제는 모두 TypeScript입니다.</p>
+<div class="table-wrap"><table>
+  <thead><tr><th>과제</th><th>제목</th><th>종류</th><th>SDK</th></tr></thead>
+  <tbody>
+    <tr><td>1-1</td><td>에이전트인가 워크플로인가: 분류 워크시트</td><td>설계</td><td>—</td></tr>
+    <tr><td>1-2</td><td>SDK 없이 만드는 최소 에이전트 루프</td><td>구현</td><td>—</td></tr>
+    <tr><td>2-1</td><td>패턴 선택 설계서</td><td>설계</td><td>—</td></tr>
+    <tr><td>2-2</td><td>미니 워크플로 런타임: 체인과 게이트</td><td>구현</td><td>—</td></tr>
+    <tr><td>3-1</td><td>오케스트레이션 설계: 시퀀스·컨텍스트 예산·실패 분석</td><td>설계</td><td>—</td></tr>
+    <tr><td>3-2</td><td>단일 에이전트로 충분한가: 반대 논증</td><td>설계</td><td>—</td></tr>
+    <tr><td>4-1</td><td>미니 하네스 확장: 권한 게이트·스텝 예산·이벤트 로그</td><td>구현</td><td>—</td></tr>
+    <tr><td>4-2</td><td>아키텍처 결정 기록(ADR) 작성</td><td>설계</td><td>—</td></tr>
+    <tr><td>5-1</td><td>OpenCode 내부 관찰: 레지스트리와 모델 요청</td><td>관찰</td><td>✓</td></tr>
+    <tr><td>5-2</td><td>선언형 에이전트 정의와 권한 규칙 예측</td><td>설계 + 관찰</td><td>✓</td></tr>
+    <tr><td>6-0</td><td>실습 환경과 공용 라이브러리</td><td>구현</td><td>✓</td></tr>
+    <tr><td>6-1</td><td>Hello, Agent: 프롬프트 수명주기와 이벤트 타임라인</td><td>구현 + 관찰</td><td>✓</td></tr>
+    <tr><td>6-2</td><td>Human-in-the-loop 권한 승인 루프</td><td>구현</td><td>✓</td></tr>
+    <tr><td>6-3</td><td>플러그인으로 커스텀 도구와 훅 추가</td><td>구현</td><td>✓</td></tr>
+    <tr><td>7-1 ~ 7-5</td><td>체이닝 · 라우팅 · 병렬화 · 평가자-최적화 · 오케스트레이터-워커</td><td>구현</td><td>✓</td></tr>
+    <tr><td>캡스톤</td><td>이슈 → 계획 → 구현 → 검토 하네스</td><td>설계 + 구현</td><td>✓</td></tr>
+  </tbody>
+</table></div>
+
+<h2 id="setup">실습 환경 준비</h2>
+<p>모듈 01–04의 구현 과제는 순수 TypeScript라 아래 최소 구성만으로 실행됩니다. SDK 설치와 공용 라이브러리는 <a href="06-opencode-sdk.html#lab-6-0">실습 6-0</a>에서 이어서 구성합니다.</p>
+<pre><code class="language-bash" data-file="터미널"># 저장소 루트에서
+mkdir -p labs/workspace &amp;&amp; cd labs
+npm init -y &amp;&amp; npm pkg set type=module
+npm install -D typescript tsx @types/node
+
+# 실행 예: npx tsx m1/mini-loop.ts</code></pre>
+<pre><code class="language-json" data-file="labs/tsconfig.json">{
+  "compilerOptions": {
+    "target": "ES2022",
+    "lib": ["ES2022", "ESNext.Disposable", "DOM"],
+    "module": "Preserve",
+    "moduleResolution": "Bundler",
+    "moduleDetection": "force",
+    "strict": true,
+    "noEmit": true,
+    "skipLibCheck": true,
+    "types": ["node"]
+  },
+  "include": ["lib", "m1", "m2", "m4", "m5", "m6", "m7"]
+}</code></pre>
+<div class="callout warn">
+  <span class="label">주의 · <code>moduleResolution</code>은 반드시 <code>Bundler</code></span>
+  <p><code>@opencode/sdk</code> 2.6.3의 타입 선언은 확장자 없는 상대 import를 씁니다. <code>NodeNext</code>로 두면 이 import가 해석되지 않는데, <code>skipLibCheck</code>가 그 오류를 가려서 <code>OpenCode</code> 전체가 조용히 <code>any</code>가 됩니다. 타입 체크는 통과하지만 <strong>아무것도 검사하지 않는</strong> 상태입니다. 확인법: <code>const n: number = OpenCode.create</code>가 오류를 내야 정상입니다.</p>
+</div>
+<div class="callout tip">
+  <span class="label">비용 없이 실습하기: 스크립트 모델</span>
+  <p>이 과정의 SDK 실습은 기본적으로 <strong>스크립트 모델</strong>(로컬에서 도는 가짜 LLM)을 사용합니다. 모델이 무엇을 답할지를 여러분이 함수로 정하기 때문에 실행이 결정적이고, API 키와 비용이 필요 없으며, 관심사를 모델의 “똑똑함”이 아니라 <strong>하네스의 동작</strong>에 집중시킬 수 있습니다. 실제 모델로 바꾸는 방법은 모듈 06에서 설명합니다.</p>
+</div>
+<div class="callout">
+  <span class="label">저장소 관리</span>
+  <p><code>labs/node_modules</code>는 용량이 크니 <code>.gitignore</code>에 추가하세요. <code>labs/workspace</code>는 에이전트가 파일을 읽고 쓰는 샌드박스 디렉터리입니다.</p>
+</div>
+
+<h2 id="notation">표기 규칙</h2>
+<div class="grid c2">
+  <div class="callout key"><span class="label">핵심 개념</span><p>이 모듈에서 반드시 가져가야 할 생각.</p></div>
+  <div class="callout tip"><span class="label">설계 팁</span><p>실무에서 바로 쓰는 판단 기준.</p></div>
+  <div class="callout warn"><span class="label">주의</span><p>자주 틀리는 지점이나 버전 의존적인 내용.</p></div>
+  <div class="callout verified"><span class="label">관찰</span><p>직접 실행해서 확인한 동작.</p></div>
+</div>
+
+<h2 id="references">참고 자료</h2>
+<ul>
+  <li>OpenCode 공식 문서 — <a href="https://opencode.ai/docs/build/sdk/">SDK</a> · <a href="https://opencode.ai/docs/build/client/">Client</a> · <a href="https://opencode.ai/docs/build/plugins/server/">Server plugins</a> · <a href="https://opencode.ai/docs/agents/">Agents</a> · <a href="https://opencode.ai/docs/permissions/">Permissions</a> · <a href="https://opencode.ai/docs/tools/">Tools</a> · <a href="https://opencode.ai/docs/migrate-v1/">Migrate from V1</a></li>
+  <li>Anthropic, <a href="https://www.anthropic.com/engineering/building-effective-agents">Building effective agents</a> — 워크플로와 에이전트의 구분, 다섯 가지 워크플로 패턴의 출처.</li>
+  <li>Anthropic, <a href="https://www.anthropic.com/engineering/effective-context-engineering-for-ai-agents">Effective context engineering for AI agents</a> — 컨텍스트를 유한한 자원으로 다루는 관점.</li>
+  <li>Yao et al., <a href="https://arxiv.org/abs/2210.03629">ReAct: Synergizing Reasoning and Acting in Language Models</a> (2022).</li>
+  <li>Shinn et al., <a href="https://arxiv.org/abs/2303.11366">Reflexion: Language Agents with Verbal Reinforcement Learning</a> (2023).</li>
+  <li>HumanLayer, <a href="https://github.com/humanlayer/12-factor-agents">12-Factor Agents</a> — 프로덕션 에이전트를 소프트웨어 공학 원칙으로 정리한 글.</li>
+</ul>
+
+<div class="pager"></div>
+<footer class="page">기준일 2026-12-18 · @opencode/sdk 2.6.3 · 이 자료는 개인 학습용으로 작성되었습니다.</footer>
+</div></main>
+<aside class="toc" aria-label="이 페이지 목차"></aside>
+</div>
+<script src="assets/course.js"></script>
+</body>
+</html>

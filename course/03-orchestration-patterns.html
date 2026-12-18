@@ -1,0 +1,313 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>03 · Agent Orchestration 패턴</title>
+<link rel="stylesheet" href="assets/course.css">
+</head>
+<body>
+<div class="layout">
+<nav class="sidebar" aria-label="과정 목차"></nav>
+<main><div class="content">
+
+<div class="eyebrow">MODULE 03</div>
+<h1>Agent Orchestration 패턴</h1>
+<p class="lead">에이전트를 여럿으로 나누는 것은 능력을 더하는 일이 아니라 <strong>컨텍스트를 나누는</strong> 일입니다. 나눔으로써 얻는 것과 잃는 것을 구조별로 살핍니다.</p>
+<div class="chips"><span class="chip accent">이론</span><span class="chip">약 120분</span><span class="chip green">실습 3-1 · 3-2</span></div>
+
+<div class="objectives">
+  <h4>학습 목표</h4>
+  <ul>
+    <li>멀티 에이전트를 도입하는 정당한 이유와 그 대가를 설명할 수 있다.</li>
+    <li>오케스트레이션 구조를 토폴로지·컨텍스트 공유·동기성·결과 계약의 네 축으로 분석할 수 있다.</li>
+    <li>위임(delegation)과 핸드오프(handoff)를 구분하고 각각의 적용 조건을 말할 수 있다.</li>
+    <li>멀티 에이전트 고유의 실패 양상을 예측하고 완화책을 설계할 수 있다.</li>
+  </ul>
+</div>
+
+<h2 id="why">1. 왜 에이전트를 나누는가</h2>
+<p>“전문가 팀처럼 역할을 나누면 더 잘한다”는 직관은 절반만 맞습니다. 같은 모델을 쓰는 한, 역할 이름을 붙인다고 지능이 늘지는 않습니다. 나누는 것이 실제로 바꾸는 것은 세 가지입니다.</p>
+<div class="grid c3">
+  <div class="card"><span class="tag">이유 1 · 가장 중요</span><h4>컨텍스트 격리</h4><p>하위 작업의 탐색 과정(수십 번의 파일 읽기, 실패한 시도)이 주 에이전트의 컨텍스트를 채우지 않는다. 주 에이전트는 <em>결론만</em> 받는다.</p></div>
+  <div class="card"><span class="tag">이유 2</span><h4>구성의 분리</h4><p>에이전트마다 다른 지침·도구·권한·모델을 줄 수 있다. 검토자는 읽기 전용, 탐색자는 작고 빠른 모델.</p></div>
+  <div class="card"><span class="tag">이유 3</span><h4>병렬성</h4><p>서로 독립적인 하위 작업을 동시에 진행해 벽시계 시간을 줄인다.</p></div>
+</div>
+<p>그 대가도 구조적입니다.</p>
+<div class="table-wrap"><table>
+  <thead><tr><th>대가</th><th>왜 생기는가</th></tr></thead>
+  <tbody>
+    <tr><td><strong>정보 손실</strong></td><td>하위 에이전트는 부모의 컨텍스트를 물려받지 않는다. 위임 프롬프트에 적지 않은 것은 모른다. 보고에 적지 않은 것은 부모가 모른다.</td></tr>
+    <tr><td><strong>토큰 비용</strong></td><td>에이전트마다 시스템 프롬프트·도구 명세·자체 이력을 가진다. 전체 토큰은 단일 에이전트의 몇 배가 된다.</td></tr>
+    <tr><td><strong>조율 복잡도</strong></td><td>누가 무엇을 하는지, 결과를 어떻게 합치는지, 충돌을 어떻게 푸는지가 새로운 설계 대상이 된다.</td></tr>
+    <tr><td><strong>디버깅 난이도</strong></td><td>원인이 여러 컨텍스트에 흩어진다. 한 실행의 전체 그림을 보려면 세션 간 추적이 필요하다.</td></tr>
+  </tbody>
+</table></div>
+<div class="callout key">
+  <span class="label">핵심 개념</span>
+  <p>멀티 에이전트는 <strong>컨텍스트 관리 기법</strong>입니다. “이 하위 작업의 중간 과정을 주 컨텍스트에서 치워야 하는가?”가 분리 여부를 가르는 첫 질문입니다.</p>
+</div>
+
+<h2 id="axes">2. 오케스트레이션의 네 가지 설계 축</h2>
+<div class="table-wrap"><table>
+  <thead><tr><th>축</th><th>선택지</th><th>함의</th></tr></thead>
+  <tbody>
+    <tr><td><strong>토폴로지</strong><br>누가 누구에게 지시하는가</td><td>중앙 집중(스타) · 계층(트리) · 순차(체인) · 분산(메시)</td><td>중앙 집중일수록 추적이 쉽고 병목이 생긴다</td></tr>
+    <tr><td><strong>컨텍스트 공유</strong><br>무엇이 전달되는가</td><td>격리 + 요약 보고 · 이력 전체 인계 · 공유 상태(파일·보드)</td><td>많이 공유할수록 손실은 줄고 격리의 이점도 준다</td></tr>
+    <tr><td><strong>동기성</strong><br>부모는 기다리는가</td><td>동기(결과가 올 때까지 대기) · 비동기(백그라운드, 완료 시 통지)</td><td>비동기는 병렬성을 주지만 순서와 통지 처리가 필요하다</td></tr>
+    <tr><td><strong>결과 계약</strong><br>무엇을 돌려받는가</td><td>자유 서술 · 정해진 형식의 보고 · 산출물(파일·diff)</td><td>형식이 느슨할수록 부모의 해석 오류가 늘어난다</td></tr>
+  </tbody>
+</table></div>
+
+<h2 id="patterns">3. 오케스트레이션 패턴</h2>
+
+<h3 id="orchestrator">3.1 오케스트레이터-워커 (Orchestrator-Workers)</h3>
+<figure class="diagram">
+  <div class="flow col">
+    <div class="node violet wide"><b>오케스트레이터</b><small>작업을 분해하고, 위임하고, 결과를 종합한다</small></div>
+    <div class="arrow">↓ 위임(brief) &nbsp;&nbsp; ↑ 보고(report)</div>
+    <div class="flow">
+      <div class="node green"><b>워커 A</b><small>자체 컨텍스트</small></div>
+      <div class="node green"><b>워커 B</b><small>자체 컨텍스트</small></div>
+      <div class="node green"><b>워커 C</b><small>자체 컨텍스트</small></div>
+    </div>
+  </div>
+  <figcaption>병렬화 워크플로와 모양은 같지만, 하위 작업을 <em>미리 정하지 않고</em> 오케스트레이터가 실행 중에 결정한다는 점이 다르다.</figcaption>
+</figure>
+<p>가장 널리 쓰이는 구조입니다. 구현상 워커는 대개 <strong>도구로 노출된 하위 에이전트</strong>입니다. 오케스트레이터의 관점에서 “에이전트를 띄운다”는 것은 도구 하나를 호출하는 일이고, 그 도구의 결과가 워커의 최종 보고입니다.</p>
+<ul>
+  <li><strong>언제</strong>: 필요한 하위 작업을 미리 알 수 없는 복합 작업. 예: 여러 파일에 걸친 변경, 다각도의 조사.</li>
+  <li><strong>설계 포인트</strong>: 오케스트레이터가 직접 일하지 않고 위임과 종합만 하게 할지, 직접도 일하게 할지. 전자는 컨텍스트가 깨끗하고 후자는 왕복이 적다.</li>
+  <li><strong>실패 양상</strong>: 부실한 위임 프롬프트 → 워커가 엉뚱한 일을 한다. 과도한 분해 → 간단한 일에 워커를 남발한다.</li>
+</ul>
+
+<h3 id="hierarchy">3.2 계층 (Hierarchical / Supervisor)</h3>
+<figure class="diagram">
+  <div class="flow col">
+    <div class="node violet"><b>총괄</b></div><div class="arrow">↓</div>
+    <div class="flow"><div class="node accent"><b>프런트엔드 리드</b></div><div class="node accent"><b>백엔드 리드</b></div></div>
+    <div class="arrow">↓</div>
+    <div class="flow"><div class="node green"><b>워커</b></div><div class="node green"><b>워커</b></div><div class="node green"><b>워커</b></div><div class="node green"><b>워커</b></div></div>
+  </div>
+  <figcaption>오케스트레이터-워커를 재귀적으로 적용한 형태. 깊이가 늘 때마다 정보 손실 단계가 하나씩 추가된다.</figcaption>
+</figure>
+<p>워커가 다시 하위 워커를 둘 수 있게 하면 계층이 됩니다. 넓은 작업을 다룰 수 있지만 <strong>깊이는 비용</strong>입니다. 위임할 때마다 요약이 한 번, 보고할 때마다 요약이 한 번 일어나므로 깊이 3이면 정보가 여섯 번 압축됩니다. 실무에서는 깊이에 상한을 두고(보통 1–2), 특정 에이전트는 하위 에이전트를 아예 띄우지 못하게 합니다.</p>
+
+<h3 id="handoff">3.3 핸드오프 (Handoff)</h3>
+<figure class="diagram">
+  <div class="flow">
+    <div class="node"><b>사용자</b></div><div class="arrow">⇄</div>
+    <div class="node violet"><b>접수 에이전트</b></div><div class="arrow">→ <small>제어권 이전</small></div>
+    <div class="node green"><b>결제 에이전트</b></div><div class="arrow">→ <small>제어권 이전</small></div>
+    <div class="node green"><b>기술지원 에이전트</b></div>
+  </div>
+  <figcaption>한 시점에 하나의 에이전트만 활성이다. 대화의 주인이 바뀐다.</figcaption>
+</figure>
+<p>위임에서는 부모가 제어권을 유지하고 결과를 돌려받습니다. 핸드오프에서는 <strong>제어권 자체가 넘어갑니다</strong>. 대화 이력은 보통 그대로 이어지고, 바뀌는 것은 지침·도구·권한입니다. 한 세션에서 “계획 모드 → 구현 모드”로 에이전트를 전환하는 것도 핸드오프의 한 형태입니다.</p>
+<div class="table-wrap"><table>
+  <thead><tr><th></th><th>위임 Delegation</th><th>핸드오프 Handoff</th></tr></thead>
+  <tbody>
+    <tr><td>제어권</td><td>부모가 유지, 결과를 받아 계속</td><td>다음 에이전트로 이전</td></tr>
+    <tr><td>컨텍스트</td><td>격리 (새 컨텍스트에서 시작)</td><td>대체로 이력 유지</td></tr>
+    <tr><td>사용자와의 대화</td><td>부모만 대화</td><td>현재 활성 에이전트가 대화</td></tr>
+    <tr><td>적합한 경우</td><td>하위 작업의 과정을 숨기고 결론만 필요할 때</td><td>작업의 <em>국면</em>이 바뀌어 다른 역할이 필요할 때</td></tr>
+    <tr><td>주된 위험</td><td>전달·보고의 정보 손실</td><td>이전 국면의 이력이 새 역할을 혼란스럽게 함</td></tr>
+  </tbody>
+</table></div>
+
+<h3 id="pipeline">3.4 파이프라인 (Sequential Pipeline)</h3>
+<figure class="diagram">
+  <div class="flow">
+    <div class="node violet"><b>기획자</b><small>요구사항 → 계획</small></div><div class="arrow">→</div>
+    <div class="node green"><b>구현자</b><small>계획 → 변경</small></div><div class="arrow">→</div>
+    <div class="node amber"><b>검토자</b><small>변경 → 판정</small></div><div class="arrow">→</div>
+    <div class="node"><b>결과</b></div>
+  </div>
+  <figcaption>프롬프트 체이닝의 각 단계가 단일 호출이 아니라 에이전트인 형태. 단계 사이의 산출물이 계약이다.</figcaption>
+</figure>
+<p>순서는 코드가 고정하고, 각 단계 안에서는 에이전트가 자유롭게 움직입니다. 단계 간 인터페이스를 <strong>산출물</strong>(계획 문서, diff, 판정 JSON)로 명시하면 각 단계를 독립적으로 테스트·교체할 수 있습니다. 검토자가 구현자의 이력을 보지 않는 것이 요점입니다.</p>
+
+<h3 id="mapreduce">3.5 팬아웃 / 맵-리듀스</h3>
+<p>같은 종류의 작업을 다수의 입력에 적용할 때 씁니다. 파일 100개의 마이그레이션, 문서 50개의 요약. 오케스트레이터가 판단할 것이 없으므로 <strong>분배는 코드가</strong> 하고, 각 항목은 독립 컨텍스트의 에이전트가 처리하며, 결과는 코드 또는 한 번의 LLM 호출로 합칩니다.</p>
+<ul>
+  <li><strong>설계 포인트</strong>: 동시성 상한(속도 제한·비용), 항목별 실패의 재시도와 격리, 같은 파일을 두 워커가 건드리지 않게 하는 분할.</li>
+</ul>
+
+<h3 id="blackboard">3.6 공유 상태 (Blackboard)</h3>
+<figure class="diagram">
+  <div class="flow col">
+    <div class="flow"><div class="node green"><b>에이전트 A</b></div><div class="node green"><b>에이전트 B</b></div><div class="node green"><b>에이전트 C</b></div></div>
+    <div class="arrow">⇅ 읽기 / 쓰기</div>
+    <div class="node amber wide"><b>공유 작업 공간</b><small>작업 목록 · 계획 문서 · 저장소 파일 · 메모</small></div>
+  </div>
+  <figcaption>에이전트끼리 직접 말하지 않고, 공유된 산출물을 통해 간접적으로 협력한다.</figcaption>
+</figure>
+<p>메시지 전달 대신 <strong>공유된 외부 상태</strong>로 조율합니다. 작업 목록 파일, 계획 문서, 그리고 무엇보다 코드 저장소 자체가 블랙보드입니다. 장점은 요약으로 인한 손실이 없고 사람도 같은 상태를 볼 수 있다는 것, 단점은 동시 수정 충돌과 “누가 최신 상태를 알고 있는가”의 문제입니다.</p>
+
+<h3 id="critic">3.7 생성자-비평가 / 토론</h3>
+<p>평가자-최적화의 멀티 에이전트 판입니다. 서로 다른 지침(예: 구현자 vs 보안 검토자, 찬성 vs 반대)을 가진 에이전트가 같은 산출물을 두고 주고받습니다. 독립된 컨텍스트가 독립된 관점을 만든다는 점이 핵심이며, 모듈 02의 성찰 패턴이 가진 “공유된 맹점” 문제를 완화합니다.</p>
+
+<h3 id="background">3.8 백그라운드 위임 (Asynchronous Delegation)</h3>
+<figure class="diagram">
+  <ol class="seq">
+    <li><span class="who">부모</span><span class="what">하위 에이전트 실행 도구 호출</span></li>
+    <li><span class="who">하네스 → 부모</span><span class="what">즉시 반환: “백그라운드에서 작업 중 (세션 ID)”</span></li>
+    <li><span class="who">부모</span><span class="what">다른 작업을 계속하거나 턴을 마친다</span></li>
+    <li><span class="who">자식</span><span class="what">자기 컨텍스트에서 작업 후 종료(idle)</span></li>
+    <li><span class="who">하네스 → 부모</span><span class="what">자식의 보고를 부모의 입력 큐에 넣는다</span></li>
+    <li><span class="who">부모</span><span class="what">보고를 읽고 다음 실행을 이어 간다</span></li>
+  </ol>
+  <figcaption>동기 위임은 부모를 멈춰 세우지만, 백그라운드 위임은 통지 기반이다. 모듈 05·07에서 OpenCode의 실제 동작으로 확인한다.</figcaption>
+</figure>
+<p>부모가 자식을 기다리지 않습니다. 병렬성이 자연스럽게 생기고 긴 작업이 부모를 막지 않지만, 부모는 “아직 결과가 오지 않은 상태”에서 일해야 하고 하네스는 <strong>통지 전달</strong>(자식 완료 → 부모 입력 큐)을 책임져야 합니다.</p>
+
+<h2 id="contract">4. 위임의 계약: 브리프와 보고</h2>
+<p>하위 에이전트는 빈 컨텍스트에서 시작합니다. 부모가 알고 있는 것 중 <strong>위임 프롬프트에 적힌 것만</strong> 전달됩니다. 멀티 에이전트 시스템의 품질은 이 두 문서의 품질에 달려 있습니다.</p>
+<div class="split">
+  <div class="card"><h4>좋은 브리프(위임 프롬프트)</h4>
+    <ul>
+      <li><strong>목표</strong>와 그것이 필요한 이유</li>
+      <li><strong>이미 알아낸 것</strong>과 배제한 가설</li>
+      <li><strong>범위</strong>: 볼 곳, 건드리면 안 되는 곳</li>
+      <li><strong>완료 기준</strong>: 무엇이 되면 끝인가</li>
+      <li><strong>보고 형식</strong>: 무엇을 어떤 구조로 돌려줄지</li>
+    </ul></div>
+  <div class="card"><h4>좋은 보고</h4>
+    <ul>
+      <li><strong>결론</strong>이 먼저</li>
+      <li><strong>근거</strong>: 파일·줄·명령 결과</li>
+      <li><strong>확인한 것 / 확인 못 한 것</strong>의 구분</li>
+      <li><strong>변경 사항</strong> 목록 (있다면)</li>
+      <li>부모가 <strong>다음에 결정할 것</strong></li>
+    </ul></div>
+</div>
+<div class="callout warn">
+  <span class="label">주의 · 보고는 검증된 사실이 아니다</span>
+  <p>하위 에이전트의 보고는 또 하나의 모델 출력입니다. “테스트 통과를 확인했다”는 문장은 실제로 통과했다는 증거가 아닙니다. 중요한 주장은 부모나 하네스가 <strong>독립적으로 확인</strong>(명령 재실행, diff 확인)할 수 있게 설계하세요.</p>
+</div>
+
+<h2 id="failures">5. 멀티 에이전트 고유의 실패 양상</h2>
+<div class="table-wrap"><table>
+  <thead><tr><th>실패</th><th>증상</th><th>완화책</th></tr></thead>
+  <tbody>
+    <tr><td><strong>전화 게임</strong></td><td>요구사항이 위임을 거치며 변형·누락된다</td><td>브리프 양식 고정, 원문 요구사항을 그대로 첨부, 깊이 제한</td></tr>
+    <tr><td><strong>중복 작업</strong></td><td>두 워커가 같은 것을 조사·수정한다</td><td>겹치지 않는 범위 분할, 공유 작업 목록</td></tr>
+    <tr><td><strong>충돌하는 변경</strong></td><td>병렬 워커가 같은 파일을 서로 다르게 고친다</td><td>파일 단위 소유권, 작업 디렉터리 분리(worktree), 쓰기는 한 에이전트만</td></tr>
+    <tr><td><strong>무한 위임</strong></td><td>워커가 다시 워커를 띄우며 비용이 폭증한다</td><td>깊이 상한, 워커의 위임 권한 제거</td></tr>
+    <tr><td><strong>오케스트레이터 병목</strong></td><td>모든 보고가 한 컨텍스트로 모여 다시 포화된다</td><td>보고 길이 제한, 산출물은 파일로 남기고 경로만 보고</td></tr>
+    <tr><td><strong>책임 공백</strong></td><td>누구도 최종 검증을 하지 않는다</td><td>검증을 명시적 단계로 두고 담당을 지정</td></tr>
+    <tr><td><strong>권한 누수</strong></td><td>읽기 전용이어야 할 워커가 파일을 고친다</td><td>에이전트별 권한 규칙을 하네스가 강제</td></tr>
+  </tbody>
+</table></div>
+
+<h2 id="cost">6. 비용과 지연의 모델</h2>
+<p>대략적인 감을 잡기 위한 단순 모델입니다. 에이전트 하나의 비용은 “매 스텝마다 지금까지의 컨텍스트 전체를 다시 읽는다”는 점에서 스텝 수의 제곱에 가깝게 자랍니다(캐시가 완화합니다).</p>
+<div class="table-wrap"><table>
+  <thead><tr><th>구조</th><th>토큰 비용의 직관</th><th>벽시계 시간</th></tr></thead>
+  <tbody>
+    <tr><td>단일 에이전트, N 스텝</td><td>컨텍스트가 계속 커지며 누적</td><td>N 스텝의 합</td></tr>
+    <tr><td>오케스트레이터 + 워커 k개</td><td>워커별 고정 오버헤드(시스템 프롬프트·도구 명세) × k + 각자의 탐색. 대신 오케스트레이터 컨텍스트는 작게 유지</td><td>병렬이면 가장 느린 워커 + 종합</td></tr>
+    <tr><td>깊이 d의 계층</td><td>위 구조가 층마다 반복</td><td>층마다 왕복 추가</td></tr>
+  </tbody>
+</table></div>
+<p>요점은 두 가지입니다. 짧은 작업은 나누면 <strong>고정 오버헤드 때문에 손해</strong>이고, 긴 탐색이 필요한 작업은 나누면 <strong>주 컨텍스트가 길어지는 것을 막아 이득</strong>입니다.</p>
+
+<h2 id="choose">7. 언제 나눌 것인가</h2>
+<p>기본값은 <strong>단일 에이전트</strong>입니다. 아래 신호가 보일 때 분리를 검토하세요.</p>
+<div class="table-wrap"><table>
+  <thead><tr><th>신호</th><th>적합한 구조</th></tr></thead>
+  <tbody>
+    <tr><td>탐색 과정이 길어 주 컨텍스트가 포화된다</td><td>탐색을 하위 에이전트로 위임 (오케스트레이터-워커)</td></tr>
+    <tr><td>서로 독립적인 하위 작업이 여럿이다</td><td>병렬 위임 또는 팬아웃</td></tr>
+    <tr><td>하위 작업에 다른 권한이 필요하다 (읽기 전용 검토 등)</td><td>권한이 다른 하위 에이전트</td></tr>
+    <tr><td>작업의 국면이 바뀐다 (탐색 → 계획 → 구현)</td><td>핸드오프 (에이전트 전환)</td></tr>
+    <tr><td>독립적인 검증이 필요하다</td><td>파이프라인의 검토 단계, 생성자-비평가</td></tr>
+    <tr><td>같은 처리를 다수 항목에 반복한다</td><td>코드가 분배하는 맵-리듀스</td></tr>
+  </tbody>
+</table></div>
+<div class="callout tip">
+  <span class="label">설계 팁 · 읽기는 나누고 쓰기는 모아라</span>
+  <p>조사·탐색·검토처럼 읽기 위주의 작업은 병렬 분리에 잘 맞습니다. 반면 같은 코드베이스에 대한 쓰기는 암묵적 결정이 서로 충돌하기 쉬우므로, 한 에이전트가 일관된 컨텍스트에서 수행하는 편이 안전합니다.</p>
+</div>
+
+<h2 id="preview">8. 미리 보기: OpenCode에서의 대응</h2>
+<p>이 모듈의 개념들이 OpenCode에서 어떤 이름으로 나타나는지 미리 짚어 둡니다. 자세한 내용은 모듈 05에서 다룹니다.</p>
+<div class="table-wrap"><table>
+  <thead><tr><th>개념</th><th>OpenCode(V2)의 구현</th></tr></thead>
+  <tbody>
+    <tr><td>하위 에이전트 = 도구</td><td><code>subagent</code> 도구. 에이전트 ID·설명·프롬프트를 받아 자식 세션을 만든다</td></tr>
+    <tr><td>컨텍스트 격리</td><td>자식 세션은 새 컨텍스트에서 시작하고, 부모와 <code>parentID</code>로 연결된다</td></tr>
+    <tr><td>백그라운드 위임</td><td>하위 에이전트는 항상 백그라운드로 돌고, 자식이 idle이 되면 부모가 보고를 받는다</td></tr>
+    <tr><td>위임 권한</td><td>부모의 <code>subagent</code> 권한 규칙이 어떤 에이전트를 띄울 수 있는지 결정한다</td></tr>
+    <tr><td>깊이 제한</td><td><code>experimental.subagent_depth</code> 설정 (기본값 2)</td></tr>
+    <tr><td>핸드오프</td><td>세션의 에이전트 전환 (<code>build</code> ⇄ <code>plan</code>)</td></tr>
+    <tr><td>충돌 방지</td><td>worktree로 작업 디렉터리를 분리</td></tr>
+  </tbody>
+</table></div>
+
+<div class="quiz">
+  <h4>자가 점검</h4>
+  <ol>
+    <li>같은 모델로 “기획자”와 “구현자” 에이전트를 나누면 무엇이 실제로 달라지는가?
+      <details><summary>답 보기</summary><div class="inner"><p>지능이 아니라 컨텍스트와 구성이 달라진다. 각자 다른 지침·도구·권한을 가지며, 서로의 중간 과정을 보지 않는다. 이점은 격리와 전문화에서 오고, 대가는 전달 손실과 추가 토큰이다.</p></div></details></li>
+    <li>위임과 핸드오프 중, “보안 검토를 받고 그 결과로 내가 계속 수정한다”에 맞는 것은?
+      <details><summary>답 보기</summary><div class="inner"><p>위임. 부모가 제어권을 유지한 채 결과만 받아 이어 간다. 검토 과정의 탐색은 부모 컨텍스트에 들어오지 않는다.</p></div></details></li>
+    <li>병렬 워커 세 개가 각각 다른 모듈을 리팩터링했는데 빌드가 깨졌다. 구조적 원인과 대책은?
+      <details><summary>답 보기</summary><div class="inner"><p>각 워커가 공유 인터페이스에 대해 서로 다른 암묵적 결정을 내렸을 가능성이 크다. 대책: 인터페이스 결정을 먼저 한 에이전트가 확정해 브리프에 포함하거나, 쓰기를 한 에이전트로 모으고 병렬은 조사·검토에만 쓴다.</p></div></details></li>
+  </ol>
+</div>
+
+<h2 id="labs">실습 과제</h2>
+
+<section class="lab" id="lab-3-1">
+  <header><span class="kind">LAB 3-1 · 설계</span><h3>오케스트레이션 설계: 시퀀스·컨텍스트 예산·실패 분석</h3></header>
+  <div class="body">
+    <p><strong>시나리오</strong>: “이 저장소의 인증 모듈을 세션 쿠키 방식에서 JWT로 바꿔라.” 영향 범위는 서버 핸들러, 미들웨어, 프런트엔드 API 클라이언트, 테스트, 문서다.</p>
+    <p>다음 세 가지를 산출하세요.</p>
+    <ol>
+      <li><strong>시퀀스 다이어그램</strong>: 어떤 에이전트가 어떤 순서로 무엇을 주고받는지. 위임인지 핸드오프인지, 동기인지 백그라운드인지 표시.</li>
+      <li><strong>컨텍스트 예산표</strong>: 에이전트별로 “받는 것(브리프) / 스스로 탐색하는 것 / 돌려주는 것(보고)”을 적고, 각 항목의 대략적 크기를 상·중·하로 표시.</li>
+      <li><strong>실패 분석</strong>: 5절의 표에서 이 설계에 해당하는 실패 세 가지를 골라 구체적 시나리오와 완화책을 적는다.</li>
+    </ol>
+    <h4>완료 기준</h4>
+    <ul class="checklist">
+      <li><input type="checkbox" id="l31a"><label for="l31a">쓰기 작업을 누가 하는지, 동시에 쓰는 에이전트가 있는지 명시했다.</label></li>
+      <li><input type="checkbox" id="l31b"><label for="l31b">하위 에이전트 하나를 골라 실제 브리프 전문을 작성했다(4절의 다섯 요소 포함).</label></li>
+      <li><input type="checkbox" id="l31c"><label for="l31c">최종 검증(빌드·테스트)을 누가 언제 수행하는지 정했다.</label></li>
+    </ul>
+    <details><summary>참고 구조 하나</summary><div class="inner">
+      <p>① 탐색 워커 3개를 병렬로(서버 / 프런트 / 테스트·문서의 영향 범위 조사, 읽기 전용) → ② 주 에이전트가 보고를 모아 계획 수립, 사람 승인 → ③ 주 에이전트가 단일 컨텍스트에서 직접 구현(쓰기는 한 곳) → ④ 읽기 전용 검토 에이전트에게 diff 검토 위임 → ⑤ 주 에이전트가 테스트 실행으로 최종 검증. 이 구조가 유일한 답은 아닙니다. 여러분의 설계와 무엇이 왜 다른지 비교해 보세요.</p>
+    </div></details>
+  </div>
+</section>
+
+<section class="lab" id="lab-3-2">
+  <header><span class="kind">LAB 3-2 · 설계</span><h3>단일 에이전트로 충분한가: 반대 논증</h3></header>
+  <div class="body">
+    <p>Lab 3-1의 설계를 <strong>스스로 반박</strong>합니다. 같은 작업을 단일 에이전트로 수행하는 설계를 쓰고, 두 설계를 비교하세요.</p>
+    <div class="table-wrap"><table>
+      <thead><tr><th>비교 항목</th><th>멀티 에이전트 설계</th><th>단일 에이전트 설계</th></tr></thead>
+      <tbody>
+        <tr><td>예상 LLM 호출 수</td><td></td><td></td></tr>
+        <tr><td>주 컨텍스트의 최대 크기(추정)</td><td></td><td></td></tr>
+        <tr><td>정보 손실이 일어나는 지점의 수</td><td></td><td></td></tr>
+        <tr><td>실패했을 때 원인 추적의 난이도</td><td></td><td></td></tr>
+        <tr><td>벽시계 시간</td><td></td><td></td></tr>
+      </tbody>
+    </table></div>
+    <ul class="checklist">
+      <li><input type="checkbox" id="l32a"><label for="l32a">표를 채웠다.</label></li>
+      <li><input type="checkbox" id="l32b"><label for="l32b">“저장소 크기가 얼마 이하라면 단일 에이전트가 낫다”와 같은 전환 조건을 한 문장으로 적었다.</label></li>
+      <li><input type="checkbox" id="l32c"><label for="l32c">최종 선택과 그 이유를 세 문장 이내로 적었다.</label></li>
+    </ul>
+  </div>
+</section>
+
+<label class="complete"><input type="checkbox" data-module-done> <span>이 모듈을 완료했습니다</span></label>
+<div class="pager"></div>
+</div></main>
+<aside class="toc" aria-label="이 페이지 목차"></aside>
+</div>
+<script src="assets/course.js"></script>
+</body>
+</html>

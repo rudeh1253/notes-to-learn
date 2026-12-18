@@ -1,0 +1,278 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>01 · Agent Engineering이란 무엇인가</title>
+<link rel="stylesheet" href="assets/course.css">
+</head>
+<body>
+<div class="layout">
+<nav class="sidebar" aria-label="과정 목차"></nav>
+<main><div class="content">
+
+<div class="eyebrow">MODULE 01</div>
+<h1>Agent Engineering이란 무엇인가</h1>
+<p class="lead">에이전트는 더 똑똑한 프롬프트가 아니라, 모델을 한 부품으로 포함하는 <strong>제어 시스템</strong>입니다. 이 모듈은 그 시스템을 설계하는 일이 무엇인지 정의합니다.</p>
+<div class="chips"><span class="chip accent">이론</span><span class="chip">약 90분</span><span class="chip green">실습 1-1 · 1-2</span></div>
+
+<div class="objectives">
+  <h4>학습 목표</h4>
+  <ul>
+    <li>에이전트와 워크플로를 “누가 제어 흐름을 결정하는가”로 구분할 수 있다.</li>
+    <li>에이전트를 이루는 네 요소(모델·도구·컨텍스트·루프)와 각 요소의 설계 질문을 말할 수 있다.</li>
+    <li>프롬프트 → 컨텍스트 → 하네스 엔지니어링으로 범위가 넓어지는 이유를 설명할 수 있다.</li>
+    <li>주어진 문제에 에이전트가 적합한지 판단하는 기준을 적용할 수 있다.</li>
+  </ul>
+</div>
+
+<h2 id="why">1. LLM 호출에서 시스템으로</h2>
+<p>LLM은 본질적으로 <strong>텍스트를 받아 텍스트를 내는 함수</strong>입니다. 상태가 없고, 세상을 볼 수 없고, 아무것도 실행하지 못합니다. 그런데도 우리는 “코드를 고치는 에이전트”를 이야기합니다. 그 간극을 메우는 것은 모델이 아니라 모델 <em>주변</em>의 소프트웨어입니다.</p>
+<ul>
+  <li>모델이 “파일을 읽고 싶다”고 <em>말하면</em>, 누군가 실제로 파일을 읽어 결과를 돌려줘야 합니다.</li>
+  <li>그 결과를 보고 모델이 다음 행동을 정하려면, 누군가 대화를 누적해 다시 보내야 합니다.</li>
+  <li>모델이 위험한 명령을 내리려 하면, 누군가 멈춰 세워야 합니다.</li>
+  <li>대화가 컨텍스트 한도를 넘으면, 누군가 무엇을 남기고 버릴지 정해야 합니다.</li>
+</ul>
+<p>이 “누군가”를 <strong>하네스(harness)</strong>라고 부릅니다. Agent Engineering은 하네스를 설계하는 일이고, 그래서 프롬프트 작성보다 분산 시스템·런타임 설계에 더 가깝습니다.</p>
+
+<div class="callout key">
+  <span class="label">핵심 개념</span>
+  <p><strong>에이전트 = 모델 + 하네스.</strong> 같은 모델이라도 하네스가 다르면 전혀 다른 에이전트가 됩니다. 에이전트의 품질 문제 대부분은 모델을 바꾸기 전에 하네스에서 먼저 찾아야 합니다.</p>
+</div>
+
+<h2 id="definition">2. 에이전트의 정의</h2>
+<p>이 과정에서 쓰는 작업 정의는 다음과 같습니다.</p>
+<div class="callout">
+  <span class="label">정의</span>
+  <p><strong>에이전트</strong>는 목표를 받아, <em>관찰 → 추론 → 행동</em>을 반복하는 루프 안에서 <strong>LLM이 다음 행동과 종료 시점을 스스로 결정</strong>하는 시스템이다.</p>
+</div>
+<p>정의의 무게는 “스스로 결정”에 있습니다. Anthropic의 <em>Building effective agents</em>는 이 기준으로 두 부류를 나눕니다.</p>
+<div class="grid c2">
+  <div class="card"><span class="tag">WORKFLOW</span><h4>워크플로</h4><p>LLM과 도구가 <strong>미리 정해진 코드 경로</strong>를 따라 조율된다. 단계의 순서와 분기는 개발자가 코드로 쓴다. 모델은 각 단계의 <em>내용</em>만 채운다.</p></div>
+  <div class="card"><span class="tag">AGENT</span><h4>에이전트</h4><p>LLM이 <strong>자신의 진행 과정과 도구 사용을 동적으로 지시</strong>한다. 몇 단계가 걸릴지, 어떤 도구를 어떤 순서로 쓸지를 실행 중에 모델이 정한다.</p></div>
+</div>
+<p>둘은 우열 관계가 아닙니다. 워크플로는 예측 가능성과 일관성을, 에이전트는 유연성을 줍니다. 실제 시스템은 대부분 둘을 섞습니다. 예를 들어 바깥은 코드가 통제하는 파이프라인이고, 그 한 단계 안에서만 에이전트가 자유롭게 움직이는 식입니다.</p>
+
+<h3 id="loop">에이전트 루프</h3>
+<figure class="diagram">
+  <div class="flow">
+    <div class="node amber"><b>목표</b><small>사용자 요청</small></div>
+    <div class="arrow">→</div>
+    <div class="node accent"><b>① 컨텍스트 조립</b><small>지침 + 이력 + 도구 명세</small></div>
+    <div class="arrow">→</div>
+    <div class="node violet"><b>② 추론</b><small>모델이 다음 행동 결정</small></div>
+    <div class="arrow">→</div>
+    <div class="node green"><b>③ 행동</b><small>도구 실행</small></div>
+    <div class="arrow">→</div>
+    <div class="node accent"><b>④ 관찰</b><small>결과를 이력에 추가</small></div>
+  </div>
+  <div class="flow" style="margin-top:12px">
+    <div class="arrow">↺ <small>도구 호출이 있으면 ①로 돌아간다 · 없으면 종료하고 답을 반환한다</small></div>
+  </div>
+  <figcaption>루프를 도는 것은 하네스다. 모델은 매 회전마다 한 번 호출될 뿐이며, 이전 회전을 “기억”하는 것이 아니라 누적된 이력을 다시 읽는다.</figcaption>
+</figure>
+<p>이 그림에서 얻어야 할 직관은 두 가지입니다. 첫째, <strong>모델의 관점에서 에이전트 실행은 독립적인 호출의 연속</strong>입니다. 연속성은 하네스가 이력을 다시 넣어 주기 때문에 생깁니다. 둘째, <strong>종료 조건도 설계 대상</strong>입니다. “도구 호출이 없으면 끝”은 가장 흔한 규칙일 뿐이고, 스텝 예산·시간·비용·사용자 중단 같은 다른 종료 조건이 반드시 함께 있어야 합니다.</p>
+
+<h2 id="spectrum">3. 자율성 스펙트럼</h2>
+<p>“에이전트냐 아니냐”는 이분법보다, <strong>제어 흐름의 얼마를 모델에게 넘기는가</strong>라는 연속선으로 보는 편이 설계에 유용합니다.</p>
+<div class="table-wrap"><table>
+  <thead><tr><th>단계</th><th>제어 흐름의 주인</th><th>예측 가능성</th><th>비용·지연</th><th>적합한 문제</th></tr></thead>
+  <tbody>
+    <tr><td><strong>단일 호출</strong></td><td>코드 (호출 1회)</td><td>높음</td><td>최소</td><td>분류, 요약, 변환</td></tr>
+    <tr><td><strong>증강된 LLM</strong><br>검색·도구·메모리</td><td>코드 + 모델(도구 선택)</td><td>높음</td><td>낮음</td><td>근거가 필요한 질의응답</td></tr>
+    <tr><td><strong>워크플로</strong></td><td>코드 (단계·분기 고정)</td><td>높음</td><td>중간, 상한이 정해짐</td><td>단계가 미리 알려진 작업</td></tr>
+    <tr><td><strong>단일 에이전트</strong></td><td>모델 (루프 안에서)</td><td>중간</td><td>가변, 상한 필요</td><td>단계 수를 미리 알 수 없는 열린 작업</td></tr>
+    <tr><td><strong>멀티 에이전트</strong></td><td>여러 모델 + 조율 구조</td><td>낮음</td><td>높음</td><td>폭이 넓어 컨텍스트 분리가 필요한 작업</td></tr>
+  </tbody>
+</table></div>
+<div class="callout tip">
+  <span class="label">설계 팁 · 오른쪽으로 갈 이유를 대라</span>
+  <p>표의 아래 칸으로 내려갈수록 능력은 늘지만 예측 가능성과 비용 통제를 내줍니다. 기본값은 <strong>가장 단순한 칸</strong>이고, 한 칸 내려갈 때마다 “윗 칸으로는 왜 안 되는가”에 답할 수 있어야 합니다.</p>
+</div>
+
+<h2 id="anatomy">4. 에이전트를 이루는 네 요소</h2>
+<div class="grid c2">
+  <div class="card"><span class="tag">MODEL</span><h4>모델</h4><p>추론 엔진. 다음 행동을 고른다.</p><ul><li>어떤 작업에 어떤 모델을 쓰는가(주 작업 vs 요약·제목 같은 보조 작업)</li><li>추론 강도·출력 한도</li></ul></div>
+  <div class="card"><span class="tag">TOOLS</span><h4>도구</h4><p>모델이 세상을 읽고 바꾸는 유일한 통로.</p><ul><li>이름·설명·입력 스키마가 곧 모델용 API 문서</li><li>실패를 어떻게 관찰로 되돌리는가</li></ul></div>
+  <div class="card"><span class="tag">CONTEXT</span><h4>컨텍스트</h4><p>매 호출에 모델이 볼 수 있는 전부.</p><ul><li>지침·이력·도구 결과·외부 지식의 배분</li><li>한도를 넘을 때의 압축·격리 전략</li></ul></div>
+  <div class="card"><span class="tag">LOOP</span><h4>루프</h4><p>위 셋을 반복 실행하는 제어 구조.</p><ul><li>종료 조건과 예산</li><li>권한 확인, 중단·재개, 오류 복구</li></ul></div>
+</div>
+<p>모듈 04에서 이 네 요소를 구성 요소 수준으로 분해합니다. 지금은 <strong>각 요소가 독립적인 설계 축</strong>이라는 점만 기억하세요. “에이전트가 엉뚱한 파일을 고친다”는 증상의 원인은 모델일 수도, 도구 설명일 수도, 컨텍스트에 남은 오래된 정보일 수도, 검증 없이 끝내는 루프일 수도 있습니다.</p>
+
+<h2 id="scope">5. 넓어지는 엔지니어링 범위</h2>
+<p>지난 몇 년간 관심의 초점은 바깥으로 이동해 왔습니다. 안쪽 층이 사라진 것이 아니라, 안쪽만으로는 설명되지 않는 문제가 늘었습니다.</p>
+<figure class="diagram">
+  <div class="stack">
+    <div class="layer green"><b>Agent(Harness) Engineering</b><small>루프·도구 런타임·권한·상태·관측·평가까지 포함한 시스템 전체. “이 시스템은 신뢰할 수 있게 일하는가?”</small>
+      <div class="stack" style="margin-top:10px">
+        <div class="layer violet"><b>Context Engineering</b><small>매 호출의 컨텍스트 윈도에 무엇을, 언제, 어떤 형태로 넣을지. “모델이 지금 필요한 것을 보고 있는가?”</small>
+          <div class="stack" style="margin-top:10px">
+            <div class="layer accent"><b>Prompt Engineering</b><small>지침의 문장과 구조. “모델이 내 의도를 이해하는가?”</small></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+  <figcaption>바깥 층은 안쪽 층을 포함한다. 좋은 프롬프트는 필요조건이지 충분조건이 아니다.</figcaption>
+</figure>
+<div class="table-wrap"><table>
+  <thead><tr><th>층</th><th>다루는 대상</th><th>전형적인 실패</th><th>전형적인 해법</th></tr></thead>
+  <tbody>
+    <tr><td>프롬프트</td><td>한 번의 지침</td><td>모호한 지시, 누락된 제약</td><td>명확한 역할·형식·예시</td></tr>
+    <tr><td>컨텍스트</td><td>윈도 전체의 구성</td><td>관련 정보 부재, 무관한 정보 과다, 긴 이력에서의 주의 분산</td><td>필요 시점 로딩, 압축, 하위 에이전트로 격리</td></tr>
+    <tr><td>하네스</td><td>여러 호출에 걸친 실행</td><td>무한 루프, 위험한 행동, 중단 후 복구 불가, 원인 추적 불가</td><td>예산, 권한 게이트, 영속 상태, 이벤트 로그</td></tr>
+  </tbody>
+</table></div>
+
+<h2 id="concerns">6. Agent Engineering의 관심사</h2>
+<p>에이전트를 “프로덕션 소프트웨어”로 대하면 다음 여섯 가지가 설계 대상이 됩니다. 이후 모듈들은 모두 이 목록의 어딘가를 깊게 파는 것입니다.</p>
+<div class="table-wrap"><table>
+  <thead><tr><th>관심사</th><th>설계 질문</th><th>이 과정에서</th></tr></thead>
+  <tbody>
+    <tr><td><strong>능력</strong> Capability</td><td>어떤 도구를 줄 것인가? 도구의 경계와 단위는?</td><td>모듈 04 · 05</td></tr>
+    <tr><td><strong>컨텍스트</strong> Context</td><td>무엇을 보여 주고 무엇을 숨길 것인가? 넘치면?</td><td>모듈 03 · 04</td></tr>
+    <tr><td><strong>제어</strong> Control</td><td>어디까지 스스로 하게 둘 것인가? 언제 사람에게 묻는가?</td><td>모듈 02 · 04 · 06</td></tr>
+    <tr><td><strong>신뢰성</strong> Reliability</td><td>실패했을 때 어떻게 감지하고 복구하는가?</td><td>모듈 04 · 07</td></tr>
+    <tr><td><strong>관측성</strong> Observability</td><td>무슨 일이 왜 일어났는지 나중에 알 수 있는가?</td><td>모듈 04 · 06</td></tr>
+    <tr><td><strong>평가</strong> Evaluation</td><td>변경이 개선인지 어떻게 아는가?</td><td>모듈 04 · 07</td></tr>
+  </tbody>
+</table></div>
+<div class="callout warn">
+  <span class="label">주의 · 비결정성은 버그가 아니라 전제다</span>
+  <p>같은 입력에 다른 출력이 나오는 부품을 포함한 시스템입니다. 따라서 “한 번 돌려 보니 됐다”는 근거가 되지 못합니다. 결정적인 부분(권한·예산·검증)은 <strong>코드로</strong> 보장하고, 비결정적인 부분은 <strong>여러 번 실행한 통계로</strong> 평가해야 합니다.</p>
+</div>
+
+<h2 id="when-not">7. 언제 에이전트를 쓰지 말아야 하는가</h2>
+<p>에이전트는 비용과 지연, 예측 불가능성을 지불하고 유연성을 사는 거래입니다. 아래 질문에 “아니오”가 많을수록 더 단순한 구조가 맞습니다.</p>
+<div class="table-wrap"><table>
+  <thead><tr><th>질문</th><th>“예”라면</th><th>“아니오”라면</th></tr></thead>
+  <tbody>
+    <tr><td>필요한 단계의 수와 순서를 미리 알 수 <em>없는가</em>?</td><td>에이전트 후보</td><td>워크플로로 고정하라</td></tr>
+    <tr><td>중간 결과에 따라 계획이 바뀌어야 하는가?</td><td>에이전트 후보</td><td>체인이나 단일 호출</td></tr>
+    <tr><td>결과를 기계적으로 검증할 수 있는가? (테스트, 타입 체크, 스키마)</td><td>자율성을 높여도 안전</td><td>사람 확인 지점을 늘려라</td></tr>
+    <tr><td>잘못된 행동을 되돌릴 수 있는가?</td><td>자율성을 높여도 안전</td><td>권한을 좁히고 승인받게 하라</td></tr>
+    <tr><td>작업 가치가 수 배의 토큰 비용과 지연을 정당화하는가?</td><td>에이전트 후보</td><td>단일 호출을 최적화하라</td></tr>
+  </tbody>
+</table></div>
+<p>코딩이 에이전트의 대표 적용 분야인 이유도 이 표로 설명됩니다. 단계가 열려 있고, 중간 결과(컴파일 오류, 테스트 실패)가 계획을 바꾸며, 결과를 테스트로 검증할 수 있고, 버전 관리로 되돌릴 수 있습니다.</p>
+
+<h2 id="misconceptions">8. 흔한 오해</h2>
+<div class="table-wrap"><table>
+  <thead><tr><th>오해</th><th>실제</th></tr></thead>
+  <tbody>
+    <tr><td>에이전트는 대화를 기억한다.</td><td>모델에는 상태가 없다. 하네스가 이력을 매번 다시 보낸다. 그래서 이력 관리가 곧 메모리 설계다.</td></tr>
+    <tr><td>에이전트가 많을수록 강력하다.</td><td>에이전트를 나누면 컨텍스트가 분리되는 대신 정보 전달 손실과 조율 비용이 생긴다. (모듈 03)</td></tr>
+    <tr><td>도구는 많이 줄수록 좋다.</td><td>도구 명세는 컨텍스트를 차지하고 선택을 어렵게 한다. 적고 경계가 분명한 도구가 낫다.</td></tr>
+    <tr><td>안전은 시스템 프롬프트에 “하지 마라”라고 쓰면 된다.</td><td>지침은 확률적으로만 지켜진다. 반드시 지켜져야 하는 것은 하네스의 권한 규칙으로 강제한다.</td></tr>
+    <tr><td>더 좋은 모델이 나오면 하네스는 필요 없어진다.</td><td>모델이 좋아질수록 더 오래, 더 많은 권한으로 실행하게 되므로 제어·관측·복구의 중요성은 오히려 커진다.</td></tr>
+  </tbody>
+</table></div>
+
+<div class="quiz">
+  <h4>자가 점검</h4>
+  <ol>
+    <li>“문서를 받아 요약 → 번역 → 형식 검사”를 수행하는 시스템은 에이전트인가 워크플로인가?
+      <details><summary>답 보기</summary><div class="inner"><p>워크플로. 단계와 순서가 코드로 고정되어 있고 모델은 각 단계의 내용만 만든다. 모델이 “번역이 필요한지”나 “다시 요약할지”를 스스로 정한다면 에이전트 쪽으로 이동한다.</p></div></details></li>
+    <li>에이전트가 10번째 스텝에서 2번째 스텝의 도구 결과를 참고할 수 있는 이유는?
+      <details><summary>답 보기</summary><div class="inner"><p>하네스가 이력(이전 메시지와 도구 결과)을 누적해 매 호출에 다시 넣기 때문이다. 모델 자체는 호출 사이에 아무것도 유지하지 않는다.</p></div></details></li>
+    <li>“프로덕션 DB를 지우지 마라”를 시스템 프롬프트에만 써 두면 왜 부족한가?
+      <details><summary>답 보기</summary><div class="inner"><p>지침 준수는 확률적이다. 하네스가 해당 명령을 실행 전에 차단하는 권한 규칙이 있어야 보장이 된다. 지침은 의도를 전달하고, 권한은 경계를 강제한다.</p></div></details></li>
+  </ol>
+</div>
+
+<h2 id="labs">실습 과제</h2>
+
+<section class="lab" id="lab-1-1">
+  <header><span class="kind">LAB 1-1 · 설계</span><h3>에이전트인가 워크플로인가: 분류 워크시트</h3></header>
+  <div class="body">
+    <p>아래 여섯 시스템 각각에 대해 (a) 자율성 스펙트럼의 어느 칸이 적절한지, (b) 그 이유를 7절의 질문으로, (c) 한 칸 더 단순하게 만들 수 있는지를 적으세요. 정답보다 <strong>근거의 일관성</strong>이 중요합니다.</p>
+    <ol>
+      <li>고객 문의 메일을 “환불 / 배송 / 기타”로 나누어 담당 팀에 전달</li>
+      <li>실패한 CI 로그를 읽고 원인을 찾아 수정 PR을 올림</li>
+      <li>주간 매출 CSV를 받아 정해진 양식의 보고서 생성</li>
+      <li>“경쟁사 세 곳의 가격 정책 변화를 조사해 정리”하는 리서치</li>
+      <li>코드 리뷰: 보안·성능·가독성 관점의 지적 사항 목록 작성</li>
+      <li>사용자의 자연어 요청으로 클라우드 리소스를 생성·삭제</li>
+    </ol>
+    <h4>완료 기준</h4>
+    <ul class="checklist">
+      <li><input type="checkbox" id="l11a"><label for="l11a">여섯 항목 모두에 스펙트럼 위치와 근거를 적었다.</label></li>
+      <li><input type="checkbox" id="l11b"><label for="l11b">에이전트로 분류한 항목마다 종료 조건과 예산(스텝·비용)을 한 줄로 정했다.</label></li>
+      <li><input type="checkbox" id="l11c"><label for="l11c">6번에 대해 “사람 승인이 필요한 행동” 목록을 만들었다.</label></li>
+    </ul>
+    <details><summary>생각의 실마리</summary><div class="inner">
+      <p>1·3은 단계가 고정되어 있어 단일 호출 또는 워크플로로 충분합니다. 5는 관점이 서로 독립적이라 병렬 워크플로가 자연스럽습니다. 2·4는 중간 결과가 다음 행동을 바꾸므로 에이전트 후보이지만, 2는 테스트로 검증 가능하고 4는 검증이 어렵다는 차이가 자율성 수준을 가릅니다. 6은 되돌릴 수 없는 행동이 포함되므로 자율성보다 권한 설계가 먼저입니다.</p>
+    </div></details>
+  </div>
+</section>
+
+<section class="lab" id="lab-1-2">
+  <header><span class="kind">LAB 1-2 · 구현</span><h3>SDK 없이 만드는 최소 에이전트 루프</h3></header>
+  <div class="body">
+    <p>프레임워크 없이 40줄 남짓으로 에이전트 루프를 직접 만듭니다. 모델은 실제 LLM 대신 <strong>스크립트 함수</strong>로 대체합니다. 루프가 무엇을 하는지에만 집중하기 위해서입니다.</p>
+    <pre><code class="language-ts" data-file="labs/m1/mini-loop.ts" data-verified>// Lab 1: SDK 없이 만드는 최소 에이전트 루프 (모델은 스크립트로 대체)
+type Message =
+  | { role: "system" | "user"; content: string }
+  | { role: "assistant"; content: string; toolCall?: { id: string; name: string; input: Record&lt;string, unknown&gt; } }
+  | { role: "tool"; toolCallId: string; content: string }
+
+type Model = (messages: readonly Message[]) =&gt; Promise&lt;Extract&lt;Message, { role: "assistant" }&gt;&gt;
+type Tool = { description: string; execute: (input: Record&lt;string, unknown&gt;) =&gt; Promise&lt;string&gt; }
+
+async function runAgent(model: Model, tools: Record&lt;string, Tool&gt;, task: string, maxSteps = 8): Promise&lt;string&gt; {
+  const messages: Message[] = [
+    { role: "system", content: "You are a careful assistant. Use tools when needed." },
+    { role: "user", content: task },
+  ]
+  for (let step = 1; step &lt;= maxSteps; step++) {
+    const reply = await model(messages) // 1) 추론: 다음 행동을 모델이 결정
+    messages.push(reply)
+    if (!reply.toolCall) return reply.content // 2) 종료 조건: 도구 호출이 없으면 끝
+    const tool = tools[reply.toolCall.name]
+    const observation = tool // 3) 행동: 도구 실행 (실패도 관찰로 되돌린다)
+      ? await tool.execute(reply.toolCall.input).catch((error) =&gt; `ERROR: ${String(error)}`)
+      : `ERROR: unknown tool ${reply.toolCall.name}`
+    messages.push({ role: "tool", toolCallId: reply.toolCall.id, content: observation }) // 4) 관찰을 컨텍스트에 추가
+  }
+  return "stopped: step budget exhausted"
+}
+
+const scripted: Model = async (messages) =&gt; {
+  const last = messages.at(-1)!
+  if (last.role === "tool") return { role: "assistant", content: `합계는 ${last.content} 입니다.` }
+  return { role: "assistant", content: "", toolCall: { id: "call_1", name: "add", input: { a: 2, b: 40 } } }
+}
+
+const tools: Record&lt;string, Tool&gt; = {
+  add: { description: "두 수를 더한다", execute: async (input) =&gt; String(Number(input.a) + Number(input.b)) },
+}
+
+console.log(await runAgent(scripted, tools, "2와 40을 더해줘"))</code></pre>
+    <pre><code class="language-bash" data-file="터미널">npx tsx m1/mini-loop.ts
+# 합계는 42 입니다.</code></pre>
+    <h4>과제</h4>
+    <ol>
+      <li><strong>추적 로그</strong>: 매 스텝마다 <code>step</code>, 호출한 도구, 관찰 결과를 한 줄로 출력하세요. 실행 후 로그만 보고 무슨 일이 있었는지 재구성할 수 있어야 합니다.</li>
+      <li><strong>실패 경로</strong>: 스크립트 모델이 존재하지 않는 도구 <code>multiply</code>를 호출하게 바꾸고, 루프가 죽지 않고 오류를 관찰로 돌려주는지 확인하세요. 그다음 스크립트가 오류를 보고 <code>add</code>로 재시도하도록 만드세요.</li>
+      <li><strong>예산</strong>: 스크립트 모델이 영원히 도구만 호출하게 만들고, <code>maxSteps</code>가 루프를 끝내는지 확인하세요. 종료 사유를 반환값에 구분해 담도록(<code>"completed" | "budget"</code>) 타입을 바꾸세요.</li>
+      <li><strong>생각해 보기</strong>: 이 루프에서 “메모리”는 어디에 있습니까? 프로세스가 죽으면 무엇을 잃습니까?</li>
+    </ol>
+    <h4>완료 기준</h4>
+    <ul class="checklist">
+      <li><input type="checkbox" id="l12a"><label for="l12a">정상·도구 오류·예산 초과 세 경로를 모두 실행해 로그로 확인했다.</label></li>
+      <li><input type="checkbox" id="l12b"><label for="l12b">루프의 네 단계(추론·종료 판정·행동·관찰)를 코드에서 짚어 설명할 수 있다.</label></li>
+      <li><input type="checkbox" id="l12c"><label for="l12c">4번 질문의 답을 두세 문장으로 적었다.</label></li>
+    </ul>
+    <details><summary>4번 힌트</summary><div class="inner"><p>메모리는 <code>messages</code> 배열 하나뿐이고 프로세스 메모리에만 있습니다. 죽으면 진행 상황 전부를 잃습니다. 이 한계가 모듈 04의 “상태와 내구성”, 모듈 05의 영속 세션과 이벤트 로그로 이어집니다.</p></div></details>
+  </div>
+</section>
+
+<label class="complete"><input type="checkbox" data-module-done> <span>이 모듈을 완료했습니다</span></label>
+<div class="pager"></div>
+</div></main>
+<aside class="toc" aria-label="이 페이지 목차"></aside>
+</div>
+<script src="assets/course.js"></script>
+</body>
+</html>

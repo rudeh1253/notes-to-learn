@@ -1,0 +1,432 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>04 · 에이전트 아키텍처</title>
+<link rel="stylesheet" href="assets/course.css">
+</head>
+<body>
+<div class="layout">
+<nav class="sidebar" aria-label="과정 목차"></nav>
+<main><div class="content">
+
+<div class="eyebrow">MODULE 04</div>
+<h1>에이전트 아키텍처</h1>
+<p class="lead">모듈 01의 40줄짜리 루프가 프로덕션 하네스가 되려면 무엇이 더 필요한가. 구성 요소를 하나씩 꺼내 책임과 계약을 정리합니다.</p>
+<div class="chips"><span class="chip accent">이론 · 아키텍처</span><span class="chip">약 150분</span><span class="chip green">실습 4-1 · 4-2</span></div>
+
+<div class="objectives">
+  <h4>학습 목표</h4>
+  <ul>
+    <li>에이전트 하네스의 참조 아키텍처를 계층별 책임으로 설명할 수 있다.</li>
+    <li>턴과 스텝을 구분하고, 루프의 상태 전이와 종료 조건을 설계할 수 있다.</li>
+    <li>컨텍스트 조립·도구 실행·권한 평가가 각각 어디서 일어나는지 짚을 수 있다.</li>
+    <li>상태를 이벤트 로그로 다루는 설계의 이점과 비용을 설명할 수 있다.</li>
+    <li>확장 메커니즘(변환·훅·외부 도구)의 차이를 구분할 수 있다.</li>
+  </ul>
+</div>
+
+<h2 id="reference">1. 참조 아키텍처</h2>
+<p>제품마다 이름은 다르지만, 성숙한 에이전트 하네스는 대체로 같은 구성 요소를 가집니다. 이 그림을 이후 모듈에서 OpenCode와 대조하는 기준표로 씁니다.</p>
+<figure class="diagram">
+  <div class="stack">
+    <div class="layer"><b>인터페이스</b><small>사람 또는 다른 프로그램이 에이전트와 만나는 곳</small><div class="parts"><span>TUI</span><span>IDE</span><span>웹</span><span>CI 스크립트</span><span>내 애플리케이션</span></div></div>
+    <div class="layer accent"><b>API 경계</b><small>요청/응답 + 이벤트 스트림. 인터페이스와 런타임을 분리한다</small><div class="parts"><span>세션 API</span><span>이벤트 구독</span><span>권한 응답</span></div></div>
+    <div class="layer violet"><b>세션 런타임</b><small>에이전트 루프를 돌리는 주체</small><div class="parts"><span>입력 큐</span><span>턴/스텝 실행기</span><span>중단·재개</span><span>하위 에이전트 관리</span></div></div>
+    <div class="split">
+      <div class="layer green"><b>컨텍스트 조립기</b><small>매 스텝의 모델 입력을 만든다</small><div class="parts"><span>지침 계층</span><span>이력</span><span>도구 명세</span><span>압축</span></div></div>
+      <div class="layer green"><b>도구 런타임</b><small>모델의 요청을 실제 행동으로 바꾼다</small><div class="parts"><span>레지스트리</span><span>실행기</span><span>MCP</span><span>출력 제한</span></div></div>
+    </div>
+    <div class="split">
+      <div class="layer amber"><b>모델 게이트웨이</b><small>공급자 차이를 흡수한다</small><div class="parts"><span>프로바이더 어댑터</span><span>스트리밍</span><span>재시도</span><span>사용량 집계</span></div></div>
+      <div class="layer amber"><b>정책 엔진</b><small>무엇이 허용되는지 판정한다</small><div class="parts"><span>권한 규칙</span><span>승인 요청</span><span>강제 정책</span></div></div>
+    </div>
+    <div class="layer"><b>상태 저장소</b><small>세션·메시지·이벤트·파일 스냅샷</small><div class="parts"><span>이벤트 로그</span><span>세션 DB</span><span>스냅샷</span><span>설정</span></div></div>
+    <div class="layer"><b>확장 계층 (전 계층에 걸침)</b><small>플러그인·훅·설정으로 위 구성 요소를 바꾸거나 가로챈다</small></div>
+  </div>
+  <figcaption>참조 아키텍처. 위에서 아래로 요청이 흐르고, 이벤트는 아래에서 위로 흐른다.</figcaption>
+</figure>
+
+<h2 id="loop">2. 세션 런타임: 루프의 상세</h2>
+
+<h3 id="turn-step">턴과 스텝</h3>
+<p>두 단위를 구분해야 예산·이벤트·UI를 정확히 설계할 수 있습니다.</p>
+<div class="table-wrap"><table>
+  <thead><tr><th>단위</th><th>정의</th><th>경계</th></tr></thead>
+  <tbody>
+    <tr><td><strong>턴</strong> Turn (실행)</td><td>사용자 입력 하나에 대한 처리 전체</td><td>입력 수신 → 에이전트가 멈춤(idle)</td></tr>
+    <tr><td><strong>스텝</strong> Step</td><td>모델 호출 1회와 그 응답에 포함된 도구 실행</td><td>모델 요청 시작 → 도구 결과 수집 완료</td></tr>
+  </tbody>
+</table></div>
+<figure class="diagram">
+  <div class="flow">
+    <div class="node"><b>idle</b></div><div class="arrow">→ <small>입력 도착</small></div>
+    <div class="node violet"><b>busy</b><small>스텝 1 · 스텝 2 · … · 스텝 n</small></div>
+    <div class="arrow">→ <small>종료 조건</small></div>
+    <div class="node"><b>idle</b><small>성공 · 실패 · 중단</small></div>
+  </div>
+  <div class="flow" style="margin-top:14px">
+    <div class="node accent"><b>스텝 하나</b><small>컨텍스트 조립 → 모델 스트리밍 → 도구 호출 파싱 → 권한 평가 → 도구 실행 → 결과 기록</small></div>
+  </div>
+  <figcaption>세션의 상태 기계와 스텝의 내부 구조.</figcaption>
+</figure>
+
+<h3 id="termination">종료 조건</h3>
+<p>루프는 여러 이유로 끝나며, 각각을 <strong>구분해서 기록</strong>해야 호출자가 올바르게 반응할 수 있습니다.</p>
+<div class="table-wrap"><table>
+  <thead><tr><th>종료 사유</th><th>의미</th><th>호출자의 대응</th></tr></thead>
+  <tbody>
+    <tr><td>자연 종료</td><td>모델이 도구 호출 없이 답했다</td><td>결과 사용</td></tr>
+    <tr><td>스텝 예산 소진</td><td>허용된 스텝 수를 다 썼다</td><td>요약을 받고 계속할지 결정</td></tr>
+    <tr><td>출력 한도</td><td>응답이 길이 제한에 걸렸다</td><td>이어 쓰기 요청 또는 작업 분할</td></tr>
+    <tr><td>사용자 중단</td><td>사람이 멈췄다</td><td>부분 결과 보존, 재지시 대기</td></tr>
+    <tr><td>권한 거절</td><td>승인받지 못한 행동이 필요했다</td><td>대안 제시 또는 종료</td></tr>
+    <tr><td>오류</td><td>공급자 오류, 컨텍스트 초과 등</td><td>재시도·압축·보고</td></tr>
+  </tbody>
+</table></div>
+<div class="callout tip">
+  <span class="label">설계 팁 · 예산 소진을 부드럽게</span>
+  <p>스텝 상한에 도달했을 때 그냥 끊으면 사용자는 아무 설명도 받지 못합니다. 흔한 설계는 <strong>마지막 스텝에서 도구를 제거하고 지금까지의 진행을 요약하게 하는 것</strong>입니다. 예산은 지키고 상태는 전달됩니다.</p>
+</div>
+
+<h3 id="input-queue">실행 중에 들어오는 입력</h3>
+<p>에이전트가 일하는 동안 사용자가 또 말을 걸면 어떻게 할까요? 세 가지 정책이 있고, 하네스는 이를 <strong>입력 큐</strong>로 구현합니다.</p>
+<div class="table-wrap"><table>
+  <thead><tr><th>정책</th><th>동작</th><th>용도</th></tr></thead>
+  <tbody>
+    <tr><td><strong>조향</strong> Steer</td><td>현재 실행의 다음 스텝 경계에 끼워 넣는다</td><td>“그 파일 말고 이 파일을 봐” 같은 방향 수정</td></tr>
+    <tr><td><strong>대기</strong> Queue</td><td>현재 실행이 끝난 뒤 순서대로 처리한다</td><td>후속 작업 예약</td></tr>
+    <tr><td><strong>중단</strong> Interrupt</td><td>현재 실행을 멈추고 새 입력으로 시작한다</td><td>잘못된 방향을 즉시 끊기</td></tr>
+  </tbody>
+</table></div>
+<p>입력 큐는 사람의 입력만 받는 것이 아닙니다. <strong>백그라운드 작업의 완료 통지</strong>(하위 에이전트 보고, 장기 실행 명령 종료)도 같은 큐로 들어옵니다. 이것이 모듈 03의 백그라운드 위임을 가능하게 하는 메커니즘입니다.</p>
+
+<h2 id="context">3. 컨텍스트 조립</h2>
+<p>모델이 보는 것은 매 스텝마다 <strong>새로 조립되는 하나의 요청</strong>입니다. 조립기는 다음 재료를 정해진 순서로 쌓습니다.</p>
+<figure class="diagram">
+  <div class="stack">
+    <div class="layer violet"><b>① 시스템 지침</b><small>기본 프롬프트 · 에이전트별 지침 · 환경 정보(날짜·OS·작업 디렉터리) · 프로젝트 지침 파일</small></div>
+    <div class="layer accent"><b>② 도구 명세</b><small>이름 · 설명 · 입력 스키마. 권한과 에이전트 구성에 따라 달라질 수 있다</small></div>
+    <div class="layer green"><b>③ 대화 이력</b><small>사용자 메시지 · 어시스턴트 메시지 · 도구 호출과 결과 · (압축된 경우) 요약</small></div>
+    <div class="layer amber"><b>④ 이번 스텝의 추가분</b><small>새 사용자 입력 · 첨부 · 하네스가 주입하는 알림(백그라운드 결과, 모드 전환 안내)</small></div>
+  </div>
+  <figcaption>앞쪽일수록 변하지 않고 뒤쪽일수록 자주 변한다. 이 순서는 프롬프트 캐시를 살리기 위한 것이기도 하다.</figcaption>
+</figure>
+
+<h3 id="context-budget">컨텍스트는 예산이다</h3>
+<p>윈도 크기는 유한하고, 길어질수록 비용·지연이 늘며 모델의 주의도 분산됩니다. 조립기가 쓰는 기법은 네 부류입니다.</p>
+<div class="table-wrap"><table>
+  <thead><tr><th>기법</th><th>무엇을 하는가</th><th>대가</th></tr></thead>
+  <tbody>
+    <tr><td><strong>제한</strong> Truncation</td><td>도구 출력에 줄·바이트 상한을 두고 초과분은 파일로 빼낸다</td><td>모델이 잘린 부분을 다시 요청해야 할 수 있다</td></tr>
+    <tr><td><strong>지연 로딩</strong> Just-in-time</td><td>지식을 미리 넣지 않고 필요할 때 도구로 가져오게 한다 (파일 읽기, 스킬 로딩)</td><td>가져올 줄 알아야 한다 → 목차·설명이 필요</td></tr>
+    <tr><td><strong>압축</strong> Compaction</td><td>오래된 이력을 요약으로 대체한다</td><td>손실 압축. 세부 사항이 사라진다</td></tr>
+    <tr><td><strong>격리</strong> Isolation</td><td>하위 작업을 별도 컨텍스트(하위 에이전트)에서 수행한다</td><td>전달·보고의 정보 손실 (모듈 03)</td></tr>
+  </tbody>
+</table></div>
+<div class="callout key">
+  <span class="label">핵심 개념</span>
+  <p>“에이전트의 메모리”는 결국 <strong>다음 요청에 무엇이 들어가는가</strong>의 문제입니다. 단기 기억은 이력, 작업 기억은 계획·TODO 파일, 장기 기억은 지침 파일과 외부 저장소입니다. 어느 것이든 컨텍스트에 실리지 않으면 모델에게는 존재하지 않습니다.</p>
+</div>
+
+<h2 id="tools">4. 도구 런타임</h2>
+
+<h3 id="tool-contract">도구의 계약</h3>
+<p>도구는 모델과 세상 사이의 API이고, 두 독자를 가집니다. <strong>모델</strong>은 이름·설명·스키마를 읽고 호출 여부를 정하며, <strong>하네스</strong>는 실행기를 호출합니다.</p>
+<pre><code class="language-ts" data-file="도구 정의의 일반형">interface ToolDefinition {
+  name: string // 모델이 부르는 이름. 짧고 동사적으로
+  description: string // 언제, 왜 쓰는지. 모델이 읽는 유일한 문서
+  input: JsonSchema // 인자 스키마. 하네스가 호출 전에 검증한다
+  execute(input: unknown, context: ToolContext): Promise&lt;ToolResult&gt;
+}
+
+interface ToolContext {
+  sessionID: string // 어느 세션의 호출인가
+  signal: AbortSignal // 중단 전파: 세션이 멈추면 도구도 멈춘다
+  progress(update: unknown): Promise&lt;void&gt; // 장기 실행의 중간 상태
+}</code></pre>
+
+<h3 id="tool-lifecycle">도구 호출의 수명주기</h3>
+<figure class="diagram">
+  <div class="flow">
+    <div class="node"><b>입력 스트리밍</b><small>모델이 인자를 생성 중</small></div><div class="arrow">→</div>
+    <div class="node accent"><b>호출 확정</b><small>스키마 검증</small></div><div class="arrow">→</div>
+    <div class="node amber"><b>권한 평가</b><small>allow / ask / deny</small></div><div class="arrow">→</div>
+    <div class="node violet"><b>실행</b><small>진행 상황 보고</small></div><div class="arrow">→</div>
+    <div class="node green"><b>완료 / 오류</b><small>결과를 이력에 기록</small></div>
+  </div>
+  <figcaption>각 화살표가 이벤트 하나다. UI는 이 이벤트들로 “무엇을 하고 있는지”를 실시간으로 그린다.</figcaption>
+</figure>
+<p>런타임이 지켜야 할 규칙들:</p>
+<ul>
+  <li><strong>오류는 예외가 아니라 관찰이다.</strong> 도구가 실패하면 루프를 죽이지 말고 오류 메시지를 결과로 돌려준다. 모델이 읽고 다른 방법을 시도할 수 있다.</li>
+  <li><strong>출력에는 상한이 있다.</strong> 수만 줄의 로그가 컨텍스트에 그대로 들어가면 안 된다.</li>
+  <li><strong>중단은 전파된다.</strong> 세션이 멈추면 실행 중인 명령·요청도 취소되어야 한다.</li>
+  <li><strong>잘못된 호출은 고쳐서 안내한다.</strong> 존재하지 않는 도구나 틀린 인자에 대해 “무엇이 틀렸고 어떻게 불러야 하는지”를 돌려준다.</li>
+</ul>
+
+<h3 id="tool-sources">도구의 출처</h3>
+<div class="table-wrap"><table>
+  <thead><tr><th>출처</th><th>예</th><th>특징</th></tr></thead>
+  <tbody>
+    <tr><td>내장</td><td>파일 읽기·쓰기·편집, 검색, 셸, 웹</td><td>하네스와 함께 배포, 권한 모델과 긴밀히 통합</td></tr>
+    <tr><td>플러그인</td><td>사내 배포 도구, 티켓 조회</td><td>하네스 프로세스 안에서 실행, 내부 API 접근 가능</td></tr>
+    <tr><td>MCP 서버</td><td>외부 SaaS 연동, 데이터베이스</td><td>표준 프로토콜로 프로세스 밖의 도구를 연결</td></tr>
+    <tr><td>하위 에이전트</td><td>탐색·검토 에이전트</td><td>도구처럼 호출되는 또 하나의 루프</td></tr>
+  </tbody>
+</table></div>
+<p>도구 수가 늘면 명세가 컨텍스트를 잠식합니다. 한 가지 대응이 <strong>코드로 도구 호출하기</strong>(Code Mode류)입니다. 도구를 하나하나 명세로 노출하는 대신, 모델이 짧은 스크립트를 써서 여러 도구를 조합·호출하게 하면 중간 결과가 컨텍스트를 거치지 않습니다.</p>
+
+<h2 id="policy">5. 권한과 정책</h2>
+<p>지침은 <em>의도</em>를 전하고, 권한은 <em>경계</em>를 강제합니다. 권한 평가는 프롬프트가 아니라 <strong>도구 실행 직전의 코드</strong>에서 일어납니다.</p>
+
+<h3 id="rule-model">규칙 모델</h3>
+<p>널리 쓰이는 형태는 “어떤 행동을, 어떤 대상에, 어떻게 처리할지”의 세 쌍입니다.</p>
+<pre><code class="language-jsonc" data-file="권한 규칙의 일반형">[
+  { "action": "shell", "resource": "*",            "effect": "ask"   },  // 넓은 규칙을 먼저
+  { "action": "shell", "resource": "git status *", "effect": "allow" },  // 예외를 나중에
+  { "action": "shell", "resource": "git push *",   "effect": "deny"  }
+]</code></pre>
+<div class="table-wrap"><table>
+  <thead><tr><th>effect</th><th>동작</th><th>루프에 미치는 영향</th></tr></thead>
+  <tbody>
+    <tr><td><code>allow</code></td><td>묻지 않고 실행</td><td>없음</td></tr>
+    <tr><td><code>ask</code></td><td>실행을 멈추고 클라이언트의 결정을 기다린다</td><td>스텝이 일시 정지된다 — 응답할 클라이언트가 없으면 영원히 대기</td></tr>
+    <tr><td><code>deny</code></td><td>차단</td><td>거절 사유가 도구 결과로 모델에게 전달된다</td></tr>
+  </tbody>
+</table></div>
+<p>설계 시 결정해야 하는 것들:</p>
+<ul>
+  <li><strong>충돌 해소</strong>: 여러 규칙이 일치하면? (예: 마지막 일치 우선)</li>
+  <li><strong>기본값</strong>: 아무 규칙도 일치하지 않으면? (보수적으로는 <code>ask</code>)</li>
+  <li><strong>계층</strong>: 전역 → 프로젝트 → 에이전트 → 세션 순으로 좁혀 가며 덧붙인다.</li>
+  <li><strong>승인의 범위</strong>: 이번 한 번만 / 같은 패턴은 앞으로 계속 / 거절.</li>
+  <li><strong>강제 정책</strong>: 사용자도 풀 수 없는 조직 차원의 금지는 권한과 별도 계층으로 둔다.</li>
+</ul>
+<div class="callout warn">
+  <span class="label">주의 · 셸은 권한 모델의 구멍이 되기 쉽다</span>
+  <p>파일 편집 도구는 경로로 권한을 평가할 수 있지만, 임의의 셸 명령은 문자열만으로 영향 범위를 확정하기 어렵습니다. 위험한 명령을 모두 나열하는 차단 목록보다, <strong>허용할 명령을 좁게 나열하는 허용 목록</strong>이 안전합니다.</p>
+</div>
+
+<h2 id="state">6. 상태와 내구성</h2>
+<p>모듈 01의 미니 루프는 상태가 배열 하나였고, 프로세스가 죽으면 모든 것을 잃었습니다. 프로덕션 하네스는 상태를 영속화하며, 그 방식이 아키텍처의 성격을 크게 좌우합니다.</p>
+
+<h3 id="event-sourcing">이벤트 로그를 진실의 원천으로</h3>
+<figure class="diagram">
+  <div class="flow">
+    <div class="node violet"><b>런타임</b><small>일어난 일을 사실로 기록</small></div><div class="arrow">→</div>
+    <div class="node amber wide"><b>이벤트 로그 (추가 전용)</b><small>step.started · tool.called · tool.success · step.ended …</small></div><div class="arrow">→</div>
+    <div class="flow col" style="gap:6px">
+      <div class="node green"><b>메시지 뷰</b><small>대화 이력</small></div>
+      <div class="node green"><b>세션 뷰</b><small>상태 · 비용 · 토큰</small></div>
+      <div class="node green"><b>실시간 구독자</b><small>UI · 내 애플리케이션</small></div>
+    </div>
+  </div>
+  <figcaption>상태를 직접 덮어쓰지 않고, 이벤트를 쌓은 뒤 그로부터 현재 상태(프로젝션)를 계산한다.</figcaption>
+</figure>
+<p>이 설계가 주는 것:</p>
+<ul>
+  <li><strong>재개</strong>: 프로세스가 죽어도 로그를 다시 읽어 어디까지 했는지 복원한다.</li>
+  <li><strong>관측</strong>: 실시간 UI와 사후 감사가 같은 데이터를 쓴다. 별도 로깅 계층이 필요 없다.</li>
+  <li><strong>분기</strong>: 특정 시점까지의 로그를 복사하면 그 지점에서 갈라지는 세션(fork)이 된다.</li>
+</ul>
+<p>그리고 요구하는 것:</p>
+<ul>
+  <li><strong>멱등성</strong>: 재시도된 요청이 중복 실행되지 않도록 요청에 ID를 부여한다.</li>
+  <li><strong>영속 이벤트와 일시 이벤트의 구분</strong>: 토큰 단위 텍스트 조각처럼 양이 많고 재구성 가능한 것은 저장하지 않고 실시간으로만 흘린다.</li>
+</ul>
+
+<h3 id="snapshots">대화 밖의 상태: 파일</h3>
+<p>코딩 에이전트는 대화뿐 아니라 <strong>작업 디렉터리의 파일</strong>도 바꿉니다. “되돌리기”가 대화만 되돌리고 파일은 그대로 두면 상태가 어긋납니다. 그래서 하네스는 스텝 경계에서 파일 스냅샷을 찍어 대화와 파일을 함께 되돌릴 수 있게 합니다.</p>
+
+<h2 id="observability">7. 관측성과 평가</h2>
+<div class="grid c2">
+  <div class="card"><h4>관측성</h4><p>“무슨 일이, 왜 일어났는가”에 답하는 능력.</p>
+    <ul><li>모든 스텝·도구 호출·권한 결정의 이벤트</li><li>스텝별 토큰·비용·지연</li><li>부모-자식 세션을 잇는 식별자</li><li>모델에게 실제로 보낸 요청을 재현할 수 있는가</li></ul></div>
+  <div class="card"><h4>평가</h4><p>“변경이 개선인가”에 답하는 능력.</p>
+    <ul><li><strong>하네스 테스트</strong>: 스크립트 모델로 결정적 검증 (권한·예산·이벤트 순서)</li><li><strong>행동 평가</strong>: 실제 모델로 과제 세트를 여러 번 실행해 성공률 측정</li><li><strong>회귀 감시</strong>: 프롬프트·도구·모델 변경마다 재실행</li></ul></div>
+</div>
+<div class="callout tip">
+  <span class="label">설계 팁 · 두 종류의 테스트를 섞지 마라</span>
+  <p>“권한 규칙이 <code>git push</code>를 막는가”는 모델과 무관한 결정적 속성이므로 스크립트 모델로 단위 테스트합니다. “에이전트가 버그를 잘 고치는가”는 확률적 속성이므로 통계로 봅니다. 이 과정의 실습이 스크립트 모델을 쓰는 이유가 전자입니다.</p>
+</div>
+
+<h2 id="extension">8. 확장점</h2>
+<p>하네스를 포크하지 않고 동작을 바꾸려면 확장점이 필요합니다. 성격이 다른 세 종류가 있습니다.</p>
+<div class="table-wrap"><table>
+  <thead><tr><th>메커니즘</th><th>무엇을 바꾸는가</th><th>실행 시점</th><th>예</th></tr></thead>
+  <tbody>
+    <tr><td><strong>설정</strong> Config</td><td>선언적 값</td><td>로딩 시</td><td>모델 선택, 권한 규칙, 에이전트 정의</td></tr>
+    <tr><td><strong>변환</strong> Transform</td><td>레지스트리의 <em>내용</em> (도구·에이전트·모델 목록)</td><td>등록 시, 그리고 재구성 때마다 재적용</td><td>도구 추가, 에이전트 수정, 모델 필터링</td></tr>
+    <tr><td><strong>훅</strong> Hook</td><td>진행 중인 <em>동작</em></td><td>해당 동작이 일어날 때마다</td><td>프롬프트 수정, 모델 요청 직전 개입, 도구 실행 전후 가로채기, 권한 판정 재검토</td></tr>
+    <tr><td><strong>외부 도구</strong> MCP</td><td>사용 가능한 능력</td><td>연결 시</td><td>외부 서비스 연동</td></tr>
+  </tbody>
+</table></div>
+<p>변환과 훅의 구분이 중요합니다. 변환은 “<strong>무엇이 존재하는가</strong>”를 바꾸는 순수하고 반복 가능한 편집이고, 훅은 “<strong>지금 일어나는 일</strong>”에 끼어드는 부수 효과 지점입니다. 모듈 05에서 OpenCode가 이 둘을 어떻게 분리했는지 봅니다.</p>
+
+<h2 id="client-server">9. 클라이언트-서버 분리</h2>
+<p>루프를 UI 프로세스 안에서 돌릴 수도 있습니다. 그런데도 성숙한 하네스가 런타임을 서버로 분리하는 이유:</p>
+<ul>
+  <li><strong>수명의 분리</strong>: 에이전트 실행은 몇 분–몇 시간이 걸린다. 터미널을 닫아도 실행이 계속되어야 하고, 다른 기기에서 다시 붙을 수 있어야 한다.</li>
+  <li><strong>여러 인터페이스</strong>: TUI·데스크톱·웹·IDE·스크립트가 같은 세션을 본다. 상태의 주인은 하나여야 한다.</li>
+  <li><strong>이벤트 기반 UI</strong>: 클라이언트는 명령을 보내고 이벤트를 구독할 뿐, 루프의 내부 상태를 직접 들고 있지 않는다.</li>
+  <li><strong>프로그래밍 가능성</strong>: 사람이 쓰는 UI와 프로그램이 쓰는 API가 같은 계약을 공유한다. SDK는 그 계약의 타입 있는 표현이다.</li>
+</ul>
+<figure class="diagram">
+  <ol class="seq">
+    <li><span class="who">클라이언트 → 서버</span><span class="what">명령: 세션 생성, 프롬프트 제출, 권한 응답, 중단</span></li>
+    <li><span class="who">서버</span><span class="what">입력을 접수(admit)하고 즉시 응답한다. 실행은 비동기로 진행</span></li>
+    <li><span class="who">서버 → 클라이언트</span><span class="what">이벤트 스트림: 스텝 시작, 텍스트 조각, 도구 호출, 권한 요청, 종료</span></li>
+    <li><span class="who">클라이언트 → 서버</span><span class="what">조회: 메시지 목록, 세션 상태 (이벤트를 놓쳤을 때 재동기화)</span></li>
+  </ol>
+  <figcaption>명령은 요청/응답으로, 진행 상황은 스트림으로. 이 비대칭이 에이전트 API의 전형적 형태다.</figcaption>
+</figure>
+
+<h2 id="principles">10. 설계 원칙 요약</h2>
+<div class="table-wrap"><table>
+  <thead><tr><th>원칙</th><th>의미</th></tr></thead>
+  <tbody>
+    <tr><td>결정적인 것은 코드로</td><td>권한·예산·검증·종료 조건은 모델에게 부탁하지 말고 하네스가 강제한다</td></tr>
+    <tr><td>컨텍스트를 자원으로</td><td>무엇을 넣을지는 무엇을 뺄지와 같은 결정이다</td></tr>
+    <tr><td>오류를 관찰로</td><td>실패를 숨기지 말고 모델이 읽을 수 있는 형태로 되돌린다</td></tr>
+    <tr><td>상태를 밖으로</td><td>프로세스 메모리가 아니라 영속 저장소가 진실의 원천이다</td></tr>
+    <tr><td>모든 것을 이벤트로</td><td>관측·UI·감사가 같은 사실 기록에서 나온다</td></tr>
+    <tr><td>경계를 좁게</td><td>기본은 최소 권한, 필요할 때 명시적으로 넓힌다</td></tr>
+  </tbody>
+</table></div>
+
+<div class="quiz">
+  <h4>자가 점검</h4>
+  <ol>
+    <li>턴 하나가 스텝 7개로 이루어졌다. 모델 호출은 몇 번이고, 마지막 스텝의 특징은?
+      <details><summary>답 보기</summary><div class="inner"><p>7번. 마지막 스텝은 (자연 종료라면) 도구 호출 없이 텍스트만 낸 스텝이다. 앞의 6개는 도구 호출로 끝났기 때문에 루프가 계속되었다.</p></div></details></li>
+    <li>권한이 <code>ask</code>인 도구를, 응답할 클라이언트가 없는 무인 스크립트에서 호출하면?
+      <details><summary>답 보기</summary><div class="inner"><p>스텝이 승인을 기다리며 멈춘다. 무인 환경에서는 규칙을 <code>allow</code>/<code>deny</code>로 확정하거나, 권한 요청 이벤트에 자동으로 응답하는 코드를 반드시 두어야 한다.</p></div></details></li>
+    <li>텍스트 조각(delta) 이벤트를 영속 로그에 넣지 않는 이유는?
+      <details><summary>답 보기</summary><div class="inner"><p>양이 매우 많고, 완성된 텍스트를 담은 종료 이벤트로부터 결과를 복원할 수 있기 때문이다. 실시간 표시에는 필요하지만 재개·감사에는 필요 없다.</p></div></details></li>
+    <li>“도구 목록에서 편집 도구를 빼는 것”과 “편집 권한을 deny로 두는 것”의 차이는?
+      <details><summary>답 보기</summary><div class="inner"><p>전자는 모델이 그 능력의 존재를 모르게 하고 컨텍스트도 아낀다. 후자는 모델이 시도할 수 있지만 실행이 막히며, 거절 사유를 읽고 대안을 찾을 수 있다. 전자는 컨텍스트 설계, 후자는 경계 강제이며 둘은 함께 쓰일 수 있다.</p></div></details></li>
+  </ol>
+</div>
+
+<h2 id="labs">실습 과제</h2>
+
+<section class="lab" id="lab-4-1">
+  <header><span class="kind">LAB 4-1 · 구현</span><h3>미니 하네스 확장: 권한 게이트 · 스텝 예산 · 이벤트 로그</h3></header>
+  <div class="body">
+    <p>Lab 1-2의 루프에 이 모듈의 세 구성 요소를 붙입니다. 먼저 권한 평가기를 구현해 표를 통과시킨 뒤, 루프에 통합합니다.</p>
+    <pre><code class="language-ts" data-file="labs/m4/harness.ts" data-verified>// Lab 4-1: 미니 하네스 확장 — 권한 게이트 · 스텝 예산 · 이벤트 로그
+import assert from "node:assert/strict"
+
+export type Effect = "allow" | "ask" | "deny"
+export type Rule = { action: string; resource: string; effect: Effect }
+
+export type HarnessEvent =
+  | { type: "step.started"; step: number }
+  | { type: "tool.called"; step: number; tool: string; input: unknown }
+  | { type: "permission.decided"; step: number; action: string; resource: string; effect: Effect }
+  | { type: "tool.finished"; step: number; tool: string; ok: boolean }
+  | { type: "run.ended"; reason: "completed" | "budget" | "denied" }
+
+/** `*` 는 0개 이상의 임의 문자, `?` 는 정확히 한 글자와 일치한다. 값 전체가 일치해야 한다. */
+export function matches(pattern: string, value: string): boolean {
+  throw new Error("TODO: 와일드카드 매칭을 구현한다")
+}
+
+/**
+ * 규칙을 순서대로 보고 **마지막으로 일치한 규칙**의 effect 를 돌려준다.
+ * 일치하는 규칙이 없으면 "ask" (모르면 묻는다).
+ */
+export function evaluate(rules: readonly Rule[], action: string, resource: string): Effect {
+  throw new Error("TODO: 마지막 일치 규칙 우선으로 평가한다")
+}
+
+// --- 아래 표를 통과시키는 것이 1차 목표 ---
+const rules: Rule[] = [
+  { action: "*", resource: "*", effect: "allow" },
+  { action: "shell", resource: "*", effect: "ask" },
+  { action: "shell", resource: "git status*", effect: "allow" },
+  { action: "shell", resource: "git push*", effect: "deny" },
+  { action: "read", resource: "*.env", effect: "ask" },
+]
+const cases: [action: string, resource: string, expected: Effect][] = [
+  ["read", "src/index.ts", "allow"],
+  ["read", "config/.env", "ask"],
+  ["shell", "npm test", "ask"],
+  ["shell", "git status --short", "allow"],
+  ["shell", "git push origin main", "deny"],
+  ["edit", "README.md", "allow"],
+]
+
+if (process.argv.includes("--check")) {
+  for (const [action, resource, expected] of cases) assert.equal(evaluate(rules, action, resource), expected, `${action} ${resource}`)
+  assert.equal(evaluate([], "edit", "a.ts"), "ask")
+  console.log("all permission cases passed")
+}</code></pre>
+    <pre><code class="language-bash" data-file="터미널">npx tsx m4/harness.ts --check
+# 구현 전: Error: TODO ...
+# 구현 후: all permission cases passed</code></pre>
+    <h4>과제</h4>
+    <ol>
+      <li><code>matches</code>와 <code>evaluate</code>를 구현해 <code>--check</code>를 통과시키세요. 정규식으로 변환할 때 특수문자 이스케이프를 잊지 마세요.</li>
+      <li>Lab 1-2의 <code>runAgent</code>를 가져와, 도구 실행 직전에 <code>evaluate</code>를 호출하도록 바꾸세요.
+        <ul>
+          <li><code>deny</code> → 도구를 실행하지 않고 <code>"ERROR: permission denied"</code>를 관찰로 돌려준다.</li>
+          <li><code>ask</code> → 인자로 받은 <code>approve(action, resource): Promise&lt;boolean&gt;</code> 콜백에 묻는다.</li>
+        </ul></li>
+      <li>루프의 모든 주요 지점에서 <code>HarnessEvent</code>를 배열에 추가하고, 실행 후 이벤트 배열만으로 실행 과정을 출력하는 <code>replay(events)</code>를 작성하세요.</li>
+      <li>스텝 예산이 소진되면 <code>run.ended</code>의 <code>reason</code>이 <code>"budget"</code>이 되게 하고, 이를 확인하는 스크립트 모델 시나리오를 만드세요.</li>
+    </ol>
+    <h4>완료 기준</h4>
+    <ul class="checklist">
+      <li><input type="checkbox" id="l41a"><label for="l41a"><code>--check</code>가 통과한다.</label></li>
+      <li><input type="checkbox" id="l41b"><label for="l41b">allow / ask(승인) / ask(거절) / deny 네 경로를 모두 실행해 이벤트 로그로 확인했다.</label></li>
+      <li><input type="checkbox" id="l41c"><label for="l41c"><code>replay</code> 출력만 보고 제3자가 실행 과정을 설명할 수 있다.</label></li>
+      <li><input type="checkbox" id="l41d"><label for="l41d">권한 평가가 “프롬프트가 아니라 코드에서” 일어난다는 것을 코드 위치로 짚을 수 있다.</label></li>
+    </ul>
+    <details><summary>힌트: 와일드카드 매칭</summary><div class="inner">
+<pre><code class="language-ts" data-file="힌트">// 패턴의 정규식 특수문자를 이스케이프한 다음, * 와 ? 만 되살린다.
+const source = pattern.replace(/[.+^${}()|[\]\\]/g, "\\$&amp;").replace(/\*/g, ".*").replace(/\?/g, ".")
+return new RegExp(`^${source}$`, "s").test(value)</code></pre>
+      <p><code>evaluate</code>는 배열을 처음부터 끝까지 훑으며 일치할 때마다 결과를 덮어쓰면 됩니다. 이 규칙 모델은 모듈 05에서 볼 OpenCode의 권한 규칙과 같은 형태입니다.</p>
+    </div></details>
+  </div>
+</section>
+
+<section class="lab" id="lab-4-2">
+  <header><span class="kind">LAB 4-2 · 설계</span><h3>아키텍처 결정 기록(ADR) 작성</h3></header>
+  <div class="body">
+    <p>아래 결정 중 하나를 골라 ADR 한 건을 작성하세요. 정답이 있는 문제가 아니라, <strong>대안과 맥락을 명시하는 훈련</strong>입니다.</p>
+    <ul>
+      <li>세션 상태를 “현재 상태 덮어쓰기”로 저장할 것인가, “이벤트 로그”로 저장할 것인가</li>
+      <li>권한 규칙의 충돌을 “첫 일치 우선”으로 풀 것인가, “마지막 일치 우선”으로 풀 것인가</li>
+      <li>하위 에이전트를 동기로 실행할 것인가, 백그라운드로 실행할 것인가</li>
+      <li>컨텍스트 한도에 도달하면 압축할 것인가, 새 세션으로 인계할 것인가</li>
+    </ul>
+    <div class="table-wrap"><table>
+      <thead><tr><th>ADR 항목</th><th>내용</th></tr></thead>
+      <tbody>
+        <tr><td>맥락</td><td>어떤 요구와 제약 때문에 이 결정이 필요한가</td></tr>
+        <tr><td>결정</td><td>무엇을 택했는가 (한 문장)</td></tr>
+        <tr><td>대안</td><td>검토한 다른 선택지와 각각의 장단점</td></tr>
+        <tr><td>결과</td><td>이 결정으로 쉬워지는 것, 어려워지는 것</td></tr>
+        <tr><td>재검토 조건</td><td>어떤 상황이 되면 이 결정을 다시 봐야 하는가</td></tr>
+      </tbody>
+    </table></div>
+    <ul class="checklist">
+      <li><input type="checkbox" id="l42a"><label for="l42a">ADR을 작성했고 대안이 두 개 이상이다.</label></li>
+      <li><input type="checkbox" id="l42b"><label for="l42b">“어려워지는 것”을 최소 두 가지 적었다.</label></li>
+      <li><input type="checkbox" id="l42c"><label for="l42c">모듈 05를 읽은 뒤, OpenCode가 같은 문제에 어떤 결정을 내렸는지 한 줄을 덧붙였다.</label></li>
+    </ul>
+  </div>
+</section>
+
+<label class="complete"><input type="checkbox" data-module-done> <span>이 모듈을 완료했습니다</span></label>
+<div class="pager"></div>
+</div></main>
+<aside class="toc" aria-label="이 페이지 목차"></aside>
+</div>
+<script src="assets/course.js"></script>
+</body>
+</html>

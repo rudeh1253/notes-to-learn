@@ -1,0 +1,509 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>07 · 패턴 구현 실습과 캡스톤</title>
+<link rel="stylesheet" href="assets/course.css">
+</head>
+<body>
+<div class="layout">
+<nav class="sidebar" aria-label="과정 목차"></nav>
+<main><div class="content">
+
+<div class="eyebrow">MODULE 07</div>
+<h1>패턴 구현 실습과 캡스톤</h1>
+<p class="lead">모듈 02–03의 패턴을 OpenCode SDK의 원시 연산으로 옮깁니다. 목표는 코드를 외우는 것이 아니라 <strong>“이 패턴의 제어 흐름은 누가 쥐고, 컨텍스트는 어디서 갈라지는가”</strong>를 코드에서 읽어 내는 것입니다.</p>
+<div class="chips"><span class="chip green">구현</span><span class="chip">약 6–8시간</span><span class="chip green">실습 7-1 ~ 7-5</span><span class="chip amber">캡스톤</span></div>
+
+<div class="objectives">
+  <h4>학습 목표</h4>
+  <ul>
+    <li>워크플로 패턴 네 가지와 오케스트레이터-워커를 SDK 연산으로 구현할 수 있다.</li>
+    <li>각 패턴에서 세션·에이전트·권한을 어떻게 나눌지 근거를 들어 결정할 수 있다.</li>
+    <li>모델 출력을 신뢰하지 않는 방어적 조율 코드(파싱·게이트·예산·부분 실패)를 작성할 수 있다.</li>
+    <li>여러 패턴을 조합한 하네스를 설계 문서와 함께 완성하고 스스로 평가할 수 있다.</li>
+  </ul>
+</div>
+
+<h2 id="mapping">1. 패턴 → SDK 원시 연산</h2>
+<p>패턴은 결국 세 가지 결정의 조합입니다: <strong>제어 흐름을 누가 정하는가</strong>, <strong>컨텍스트를 공유하는가 나누는가</strong>, <strong>누구의 권한으로 실행하는가</strong>.</p>
+<div class="table-wrap"><table>
+  <thead><tr><th>패턴</th><th>제어 흐름</th><th>컨텍스트</th><th>쓰는 SDK 연산</th><th>실습</th></tr></thead>
+  <tbody>
+    <tr><td>프롬프트 체이닝</td><td>코드 (순차 + 게이트)</td><td>한 세션에서 누적</td><td><code>sessions.prompt</code> × N, 사이에 코드 검사</td><td>7-1</td></tr>
+    <tr><td>라우팅</td><td>코드 (분류 결과로 분기)</td><td>분류는 이력 밖, 처리는 새 세션</td><td><code>sessions.generate</code> → <code>sessions.create({ agent })</code></td><td>7-2</td></tr>
+    <tr><td>병렬화</td><td>코드 (fan-out / fan-in)</td><td>갈래마다 세션 분리</td><td><code>Promise.allSettled</code> + 세션 N개 + 집계 세션</td><td>7-3</td></tr>
+    <tr><td>평가자-최적화</td><td>코드 (예산 있는 반복)</td><td>생성자·평가자 세션 분리</td><td>세션 2개를 번갈아 <code>prompt</code>, 판정 파싱</td><td>7-4</td></tr>
+    <tr><td>오케스트레이터-워커</td><td><strong>모델</strong> (언제·누구에게 위임할지)</td><td>자식 세션으로 격리, 보고만 반환</td><td><code>subagent</code> 도구 + 에이전트 정의 + <code>subagent</code> 권한</td><td>7-5</td></tr>
+    <tr><td>핸드오프</td><td>코드 또는 사람</td><td>같은 세션, 역할만 교체</td><td><code>sessions.switchAgent</code></td><td>캡스톤</td></tr>
+    <tr><td>Human-in-the-loop</td><td>사람 (승인 지점)</td><td>—</td><td><code>permission.asked</code> → <code>permission.reply</code></td><td>6-2, 캡스톤</td></tr>
+  </tbody>
+</table></div>
+<div class="callout key">
+  <span class="label">핵심 개념</span>
+  <p>7-1 ~ 7-4는 <strong>조율 로직이 여러분의 TypeScript 코드</strong>에 있습니다(워크플로). 7-5만 조율 판단이 <strong>모델</strong>에게 있습니다(에이전트). 같은 SDK로 두 방식을 모두 만들 수 있고, 실제 시스템은 둘을 섞습니다: 예측 가능해야 하는 뼈대는 코드로, 열려 있는 부분만 모델에게.</p>
+</div>
+
+<h2 id="session-design">2. 세션을 나누는 기준</h2>
+<div class="table-wrap"><table>
+  <thead><tr><th>상황</th><th>선택</th><th>이유</th></tr></thead>
+  <tbody>
+    <tr><td>다음 단계가 앞 단계의 <em>과정</em>까지 알아야 한다</td><td>같은 세션에서 이어 간다</td><td>이력이 곧 공유 컨텍스트</td></tr>
+    <tr><td>다음 단계가 앞 단계의 <em>결과물</em>만 알면 된다</td><td>새 세션 + 결과물을 프롬프트로 전달</td><td>탐색 과정의 잡음을 버리고 요약만 넘긴다</td></tr>
+    <tr><td>독립적으로 판단해야 한다 (평가, 투표)</td><td>반드시 다른 세션</td><td>생성 과정을 본 평가자는 생성자의 논리에 끌려간다</td></tr>
+    <tr><td>역할에 따라 할 수 있는 일이 달라야 한다</td><td>다른 에이전트 (권한 분리)</td><td>프롬프트의 “하지 마세요”가 아니라 규칙으로 강제</td></tr>
+    <tr><td>대화에 남기고 싶지 않은 보조 판단</td><td><code>sessions.generate</code></td><td>이력을 오염시키지 않는다</td></tr>
+  </tbody>
+</table></div>
+
+<h2 id="defensive">3. 조율 코드의 방어 규칙</h2>
+<div class="grid c2">
+  <div class="card"><h4>모델 출력은 입력 검증 대상</h4><p>JSON을 요구했어도 파싱은 실패할 수 있다. 파싱 → 허용 값 확인 → 안전한 기본값. 분기 조건을 문자열 포함 여부에 걸지 않는다.</p></div>
+  <div class="card"><h4>모든 반복에는 예산</h4><p>최대 라운드, 최대 스텝, 타임아웃. 예산이 다하면 “지금까지의 최선 + 미완료 표시”를 내놓는다. 조용히 무한 반복하지 않는다.</p></div>
+  <div class="card"><h4>부분 실패를 설계한다</h4><p>병렬 갈래 하나의 실패가 전체를 버리게 하지 않는다. 성공한 것으로 진행하되 실패를 결과에 명시한다.</p></div>
+  <div class="card"><h4>턴의 결과를 확인한다</h4><p>실행 실패는 예외가 아니라 <code>idle.outcome</code>으로 온다. <code>runTurn</code>처럼 확인해서 조율 코드의 오류로 올린다.</p></div>
+</div>
+
+<h2 id="labs">실습 과제</h2>
+<p>모든 실습은 <a href="06-opencode-sdk.html#lab-6-0">실습 6-0</a>의 <code>lib/</code>를 사용합니다. 스크립트 모델의 응답 규칙을 먼저 읽고, “실제 모델이라면 이 자리에 무엇이 올까”를 떠올리며 조율 코드를 읽으세요.</p>
+
+<section class="lab" id="lab-7-1">
+  <header><span class="kind">LAB 7-1 · 구현</span><h3>프롬프트 체이닝 + 게이트</h3></header>
+  <div class="body">
+    <p>개요 → 초안 → 다듬기의 3단계를 한 세션에서 이어 가고, 단계 사이에 코드 게이트를 둡니다.</p>
+    <pre><code class="language-ts" data-file="labs/m7/chain.ts" data-verified>// Lab 7-1: Prompt Chaining + Gate — 제어 흐름은 코드가, 각 단계의 내용은 모델이 맡는다
+import { OpenCode } from "@opencode/sdk"
+import { runTurn, workspace } from "../lib/host.js"
+import { scriptedConfig, startScriptedModel, textOf } from "../lib/scripted-model.js"
+
+const model = await startScriptedModel((request) =&gt; {
+  const last = textOf(request.messages.at(-1))
+  if (last.startsWith("[OUTLINE]")) return { text: "1. 문제 정의\n2. 해결 방법\n3. 결론" }
+  if (last.startsWith("[DRAFT]")) return { text: "개요의 세 항목을 따라 쓴 초안입니다." }
+  return { text: "다듬은 최종본입니다." }
+})
+const opencode = await OpenCode.create({ config: { content: scriptedConfig(model.baseURL) } })
+
+/** 게이트: 다음 단계로 넘어가기 전에 코드로 검사한다. 실패하면 체인을 중단한다. */
+function gate(name: string, ok: boolean): void {
+  if (!ok) throw new Error(`gate failed: ${name}`)
+  console.log(`gate passed: ${name}`)
+}
+
+try {
+  // 한 세션 안에서 이어 가면 앞 단계의 산출물이 컨텍스트에 그대로 남는다.
+  const session = await opencode.sessions.create({ location: { directory: workspace }, title: "chain", agent: "plan" })
+  const outline = await runTurn(opencode, session.id, "[OUTLINE] '에이전트 루프'에 대한 글의 개요를 번호 목록으로 작성")
+  gate("개요는 3개 이상의 항목", outline.split("\n").filter((line) =&gt; /^\d+\./.test(line)).length &gt;= 3)
+  const draft = await runTurn(opencode, session.id, "[DRAFT] 위 개요를 따라 초안 작성")
+  gate("초안이 비어 있지 않음", draft.trim().length &gt; 0)
+  console.log("final:", await runTurn(opencode, session.id, "[POLISH] 초안을 다듬어 최종본 작성"))
+  console.log("model calls:", model.requests.length)
+} finally {
+  await opencode.close()
+  model.close()
+}</code></pre>
+    <pre><code class="language-text" data-file="실행 결과">gate passed: 개요는 3개 이상의 항목
+gate passed: 초안이 비어 있지 않음
+final: 다듬은 최종본입니다.
+model calls: 3</code></pre>
+    <h4>과제</h4>
+    <ol>
+      <li>스크립트 모델이 개요를 항목 2개만 내도록 바꿔 게이트 실패를 재현하세요. 그 뒤 “게이트 실패 시 사유를 넣어 한 번 재시도”하는 정책을 추가하세요.</li>
+      <li>각 단계를 <strong>별도 세션</strong>으로 바꾸고 앞 단계의 결과물을 프롬프트에 넣어 전달하세요. <code>model.requests</code>에서 각 요청의 메시지 수를 비교해, 컨텍스트가 어떻게 달라졌는지 기록하세요.</li>
+      <li><code>agent: "plan"</code>을 쓴 이유는 무엇입니까? 글을 파일로 저장하는 4단계를 추가한다면 에이전트를 어떻게 하겠습니까?</li>
+    </ol>
+    <ul class="checklist">
+      <li><input type="checkbox" id="l71a"><label for="l71a">게이트 실패와 재시도 정책을 구현했다.</label></li>
+      <li><input type="checkbox" id="l71b"><label for="l71b">한 세션 방식과 세션 분리 방식의 컨텍스트 차이를 수치로 비교했다.</label></li>
+    </ul>
+  </div>
+</section>
+
+<section class="lab" id="lab-7-2">
+  <header><span class="kind">LAB 7-2 · 구현</span><h3>라우팅</h3></header>
+  <div class="body">
+    <p>요청을 분류해 질문은 읽기 전용 에이전트(<code>plan</code>)로, 변경 요청은 쓰기 가능한 에이전트(<code>build</code>)로 보냅니다. 분류에는 이력에 남지 않는 <code>generate</code>를 씁니다.</p>
+    <pre><code class="language-ts" data-file="labs/m7/route.ts" data-verified>// Lab 7-2: Routing — 분류 결과에 따라 서로 다른 에이전트(권한·프롬프트)에게 보낸다
+import { OpenCode } from "@opencode/sdk"
+import { runTurn, workspace } from "../lib/host.js"
+import { scriptedConfig, startScriptedModel, textOf } from "../lib/scripted-model.js"
+
+const ROUTES = { question: "plan", change: "build" } as const
+type Route = keyof typeof ROUTES
+
+const model = await startScriptedModel((request) =&gt; {
+  const last = textOf(request.messages.at(-1))
+  if (last.includes("[CLASSIFY]")) return { text: JSON.stringify({ route: last.includes("고쳐") ? "change" : "question" }) }
+  return { text: `처리 완료: ${last.slice(0, 30)}` }
+})
+const opencode = await OpenCode.create({ config: { content: scriptedConfig(model.baseURL) } })
+
+/** 모델 출력은 신뢰하지 않는다: 파싱하고, 허용된 값인지 확인하고, 아니면 안전한 기본값으로. */
+function parseRoute(raw: string): Route {
+  try {
+    const route = (JSON.parse(raw) as { route?: unknown }).route
+    if (route === "question" || route === "change") return route
+  } catch {
+    /* JSON 이 아니면 기본 경로 */
+  }
+  return "question"
+}
+
+try {
+  const location = { directory: workspace }
+  const router = await opencode.sessions.create({ location, title: "router" })
+  for (const input of ["이 함수가 왜 느린지 설명해줘", "로그인 버그를 고쳐줘"]) {
+    // generate: 세션 이력에 남지 않는 일회성 생성 → 분류기에 적합
+    const classified = await opencode.sessions.generate({
+      sessionID: router.id,
+      prompt: `[CLASSIFY] 다음 요청을 question 또는 change 로 분류해 {"route": "..."} JSON 만 출력: ${input}`,
+    })
+    const route = parseRoute(classified.text)
+    const worker = await opencode.sessions.create({ location, title: `routed-${route}`, agent: ROUTES[route] })
+    console.log(`${route.padEnd(8)} → ${ROUTES[route].padEnd(5)} |`, await runTurn(opencode, worker.id, input))
+  }
+} finally {
+  await opencode.close()
+  model.close()
+}</code></pre>
+    <pre><code class="language-text" data-file="실행 결과">question → plan  | 처리 완료: 이 함수가 왜 느린지 설명해줘
+change   → build | 처리 완료: 로그인 버그를 고쳐줘</code></pre>
+    <h4>과제</h4>
+    <ol>
+      <li>스크립트 모델이 분류 요청에 JSON이 아닌 문장을 답하게 하세요. 시스템은 어떻게 동작합니까? 기본 경로가 <code>question</code>(읽기 전용)인 이유를 설명하세요.</li>
+      <li>세 번째 경로 <code>review</code>를 추가하고, 설정으로 정의한 읽기 전용 <code>reviewer</code> 에이전트로 보내세요(모듈 05 실습 5-2의 정의 재사용).</li>
+      <li>라우팅을 “에이전트 선택” 대신 “모델 선택”으로 바꾸려면 어디를 고칩니까? (쉬운 요청은 작은 모델, 어려운 요청은 큰 모델)</li>
+      <li>분류 후 <code>router</code> 세션의 메시지 목록을 조회해 <code>generate</code>가 정말 이력에 남지 않았는지 확인하세요.</li>
+    </ol>
+    <ul class="checklist">
+      <li><input type="checkbox" id="l72a"><label for="l72a">잘못된 분류 출력에 대한 동작을 확인하고 설명했다.</label></li>
+      <li><input type="checkbox" id="l72b"><label for="l72b">세 번째 경로를 추가했다.</label></li>
+      <li><input type="checkbox" id="l72c"><label for="l72c"><code>generate</code>가 이력에 남지 않음을 확인했다.</label></li>
+    </ul>
+  </div>
+</section>
+
+<section class="lab" id="lab-7-3">
+  <header><span class="kind">LAB 7-3 · 구현</span><h3>병렬화 (sectioning)와 집계</h3></header>
+  <div class="body">
+    <p>코드 리뷰를 세 관점으로 나눠 세션 세 개에서 동시에 실행하고, 집계 세션이 결과를 종합합니다.</p>
+    <pre><code class="language-ts" data-file="labs/m7/parallel.ts" data-verified>// Lab 7-3: Parallelization (sectioning) — 독립 하위 작업을 세션별로 병렬 실행하고 코드로 합친다
+import { OpenCode } from "@opencode/sdk"
+import { runTurn, workspace } from "../lib/host.js"
+import { scriptedConfig, startScriptedModel, textOf } from "../lib/scripted-model.js"
+
+const model = await startScriptedModel((request) =&gt; {
+  const last = textOf(request.messages.at(-1))
+  if (last.startsWith("[SYNTHESIZE]")) return { text: "종합: 보안 1건, 성능 1건, 가독성 1건" }
+  return { text: `${last.match(/\[(\w+)\]/)?.[1] ?? "?"} 관점 발견 사항 1건` }
+})
+const opencode = await OpenCode.create({ config: { content: scriptedConfig(model.baseURL) } })
+
+try {
+  const location = { directory: workspace }
+  const aspects = ["security", "performance", "readability"]
+  const started = Date.now()
+  // 세션마다 컨텍스트가 분리된다: 한 관점의 탐색이 다른 관점의 컨텍스트를 오염시키지 않는다.
+  const settled = await Promise.allSettled(
+    aspects.map(async (aspect) =&gt; {
+      const session = await opencode.sessions.create({ location, title: `review-${aspect}`, agent: "plan" })
+      return { aspect, finding: await runTurn(opencode, session.id, `[${aspect}] 이 관점에서만 코드를 검토`) }
+    }),
+  )
+  // 부분 실패 허용: 실패한 갈래는 기록하고, 성공한 결과만 합친다.
+  const findings = settled.flatMap((result) =&gt; (result.status === "fulfilled" ? [result.value] : []))
+  for (const result of settled) if (result.status === "rejected") console.log("failed branch:", String(result.reason))
+  console.log(`fan-out ${findings.length}/${aspects.length} in ${Date.now() - started}ms`)
+
+  const aggregator = await opencode.sessions.create({ location, title: "aggregate", agent: "plan" })
+  const report = findings.map((item) =&gt; `- ${item.aspect}: ${item.finding}`).join("\n")
+  console.log(await runTurn(opencode, aggregator.id, `[SYNTHESIZE] 아래 발견 사항을 우선순위로 정리\n${report}`))
+} finally {
+  await opencode.close()
+  model.close()
+}</code></pre>
+    <pre><code class="language-text" data-file="실행 결과">fan-out 3/3 in 3296ms
+종합: 보안 1건, 성능 1건, 가독성 1건</code></pre>
+    <h4>과제</h4>
+    <ol>
+      <li><code>lib/scripted-model.ts</code>를 확장해 응답 전에 300ms 지연을 넣을 수 있게 하고(예: <code>Script</code>가 Promise를 반환할 수 있게), 순차 실행과 병렬 실행의 소요 시간을 비교하세요.</li>
+      <li>한 갈래가 실패하도록 만드세요(힌트: 스크립트 모델 서버가 특정 관점의 요청에 HTTP 500으로 응답하도록 확장한다. 스크립트 함수 안에서 그냥 예외를 던지면 가짜 서버 프로세스가 죽는다). 집계 프롬프트에 “성능 관점은 검토하지 못했다”가 명시되게 고치세요.</li>
+      <li>동시 실행 수를 2로 제한하는 작은 풀을 구현하세요. 실제 서비스에서 동시성 제한이 필요한 이유 두 가지를 적으세요.</li>
+      <li><strong>voting</strong> 변형을 만드세요: 같은 프롬프트를 세션 세 개에 보내고, 코드로 다수결을 냅니다. sectioning과 voting은 각각 무엇을 얻기 위한 병렬화입니까?</li>
+    </ol>
+    <ul class="checklist">
+      <li><input type="checkbox" id="l73a"><label for="l73a">부분 실패가 최종 결과에 드러나도록 구현했다.</label></li>
+      <li><input type="checkbox" id="l73b"><label for="l73b">동시성 제한을 구현했다.</label></li>
+      <li><input type="checkbox" id="l73c"><label for="l73c">voting 변형을 구현하고 sectioning과의 차이를 설명했다.</label></li>
+    </ul>
+  </div>
+</section>
+
+<section class="lab" id="lab-7-4">
+  <header><span class="kind">LAB 7-4 · 구현</span><h3>평가자-최적화 루프</h3></header>
+  <div class="body">
+    <p>생성자와 평가자를 다른 세션에 두고, 평가가 통과하거나 예산이 다할 때까지 반복합니다.</p>
+    <pre><code class="language-ts" data-file="labs/m7/evaluator.ts" data-verified>// Lab 7-4: Evaluator-Optimizer — 생성자와 평가자를 분리하고, 예산 안에서 반복한다
+import { OpenCode } from "@opencode/sdk"
+import { runTurn, workspace } from "../lib/host.js"
+import { scriptedConfig, startScriptedModel, textOf } from "../lib/scripted-model.js"
+
+let version = 0
+const model = await startScriptedModel((request) =&gt; {
+  const last = textOf(request.messages.at(-1))
+  if (last.startsWith("[EVALUATE]")) {
+    return { text: JSON.stringify(version &gt;= 3 ? { pass: true, feedback: "" } : { pass: false, feedback: "구체적인 예시를 추가할 것" }) }
+  }
+  return { text: `초안 v${++version}` }
+})
+const opencode = await OpenCode.create({ config: { content: scriptedConfig(model.baseURL) } })
+
+type Verdict = { pass: boolean; feedback: string }
+const MAX_ROUNDS = 4
+
+try {
+  const location = { directory: workspace }
+  // 생성자와 평가자는 서로 다른 세션 = 서로 다른 컨텍스트. 평가자는 생성 과정을 보지 않고 결과만 본다.
+  const generator = await opencode.sessions.create({ location, title: "generator" })
+  const evaluator = await opencode.sessions.create({ location, title: "evaluator", agent: "plan" })
+
+  let draft = await runTurn(opencode, generator.id, "[WRITE] 에이전트 루프를 한 문단으로 설명")
+  let verdict: Verdict = { pass: false, feedback: "" }
+  for (let round = 1; round &lt;= MAX_ROUNDS; round++) {
+    verdict = JSON.parse(await runTurn(opencode, evaluator.id, `[EVALUATE] 기준: 예시 포함 여부. JSON {pass, feedback} 만 출력.\n${draft}`)) as Verdict
+    console.log(`round ${round}: ${draft} → ${verdict.pass ? "PASS" : `FAIL (${verdict.feedback})`}`)
+    if (verdict.pass) break
+    draft = await runTurn(opencode, generator.id, `[REVISE] 피드백을 반영해 다시 작성: ${verdict.feedback}`)
+  }
+  console.log(verdict.pass ? `accepted: ${draft}` : `budget exhausted, best effort: ${draft}`)
+  const usage = await opencode.sessions.get({ sessionID: generator.id })
+  console.log("generator tokens:", JSON.stringify(usage.tokens))
+} finally {
+  await opencode.close()
+  model.close()
+}</code></pre>
+    <pre><code class="language-text" data-file="실행 결과">round 1: 초안 v1 → FAIL (구체적인 예시를 추가할 것)
+round 2: 초안 v2 → FAIL (구체적인 예시를 추가할 것)
+round 3: 초안 v3 → PASS
+accepted: 초안 v3
+generator tokens: {"input":300,"output":60,"reasoning":0,"cache":{"read":0,"write":0}}</code></pre>
+    <h4>과제</h4>
+    <ol>
+      <li>이 코드의 <code>JSON.parse</code>는 방어가 없습니다. 실습 7-2의 <code>parseRoute</code>처럼 안전한 <code>parseVerdict</code>로 바꾸세요. 파싱에 실패한 판정은 PASS와 FAIL 중 무엇으로 취급해야 합니까?</li>
+      <li>평가자가 절대 통과시키지 않게 바꿔 예산 소진 경로를 확인하세요. 그때 반환할 것은 마지막 초안입니까, 가장 좋았던 초안입니까? 후자라면 무엇이 필요합니까?</li>
+      <li>평가자 세션은 라운드마다 이력이 쌓입니다. 매 라운드 <strong>새 평가자 세션</strong>을 쓰는 방식과 비교해 장단점을 적고, 하나를 골라 구현하세요.</li>
+      <li>LLM 평가자 앞에 <strong>코드 평가자</strong>(길이 제한, 금지어 검사)를 추가하세요. 코드로 검사할 수 있는 기준을 모델에게 맡기면 안 되는 이유는?</li>
+    </ol>
+    <ul class="checklist">
+      <li><input type="checkbox" id="l74a"><label for="l74a">판정 파싱을 방어적으로 고쳤다.</label></li>
+      <li><input type="checkbox" id="l74b"><label for="l74b">예산 소진 경로의 동작을 정의하고 구현했다.</label></li>
+      <li><input type="checkbox" id="l74c"><label for="l74c">코드 평가자와 LLM 평가자를 계층화했다.</label></li>
+    </ul>
+  </div>
+</section>
+
+<section class="lab" id="lab-7-5">
+  <header><span class="kind">LAB 7-5 · 구현 + 관찰</span><h3>오케스트레이터-워커 (subagent 위임)</h3></header>
+  <div class="body">
+    <p>이번에는 조율을 코드가 아니라 <strong>모델</strong>이 합니다. <code>lead</code> 에이전트가 <code>subagent</code> 도구로 <code>reviewer</code>에게 위임하고, 자식 세션의 보고를 받아 최종 답을 냅니다. 코드가 하는 일은 에이전트 정의·권한 설정·관찰뿐입니다.</p>
+    <pre><code class="language-ts" data-file="labs/m7/orchestrator.ts" data-verified>// Lab 7-5: Orchestrator-Workers — 주 에이전트가 subagent 도구로 작업을 위임한다
+import { OpenCode } from "@opencode/sdk"
+import { watch, workspace } from "../lib/host.js"
+import { scriptedConfig, startScriptedModel, textOf } from "../lib/scripted-model.js"
+
+const model = await startScriptedModel((request) =&gt; {
+  const system = textOf(request.messages[0])
+  const last = request.messages.at(-1)
+  if (system.includes("REVIEWER")) return { text: "검토 결과: 문제 없음 (LGTM)" } // 워커(자식 세션)
+  if (last?.role === "user" &amp;&amp; textOf(last).includes("&lt;background-result")) return { text: "최종 보고: 리뷰어가 승인했습니다." }
+  if (last?.role === "tool") return { text: "리뷰어에게 위임했습니다. 결과를 기다립니다." }
+  return { tool: "subagent", input: { agent: "reviewer", description: "변경 검토", prompt: "현재 변경 사항을 검토해 주세요." } }
+})
+
+const config = scriptedConfig(model.baseURL, {
+  agents: {
+    // 오케스트레이터: reviewer 만 띄울 수 있다 (마지막에 일치한 규칙이 이긴다)
+    lead: {
+      description: "Delegates review work",
+      mode: "primary",
+      permissions: [
+        { action: "subagent", resource: "*", effect: "deny" },
+        { action: "subagent", resource: "reviewer", effect: "allow" },
+      ],
+    },
+    // 워커: 읽기 전용. 자식 세션에서 자기 권한으로 실행된다.
+    reviewer: {
+      description: "Reviews changes for correctness",
+      mode: "subagent",
+      system: "You are REVIEWER. Review only. Do not edit files.",
+      permissions: [{ action: "edit", resource: "*", effect: "deny" }],
+    },
+  },
+})
+
+const opencode = await OpenCode.create({ config: { content: config } })
+const session = await opencode.sessions.create({ location: { directory: workspace }, title: "orchestrator", agent: "lead" })
+
+// 자식의 보고는 부모 inbox 에 synthetic 항목으로 들어온다. 그 시점을 Promise 로 잡아 둔다.
+let onReport = () =&gt; {}
+const reported = new Promise&lt;void&gt;((resolve) =&gt; (onReport = resolve))
+const watcher = watch(opencode, (event) =&gt; {
+  if (event.type === "session.created" &amp;&amp; event.data.parentID === session.id) console.log("[child session]", event.data.sessionID)
+  if (event.type === "session.inbox.enqueued" &amp;&amp; event.data.sessionID === session.id &amp;&amp; event.data.item.type === "synthetic") onReport()
+})
+
+try {
+  await opencode.sessions.prompt({ sessionID: session.id, text: "변경 사항 리뷰를 진행해줘" })
+  await opencode.experimental.session.wait({ sessionID: session.id }) // 위임 직후 부모는 일단 idle
+  await reported // 자식이 끝나 보고가 도착
+  await opencode.experimental.session.wait({ sessionID: session.id }) // 보고를 처리한 부모의 다음 실행
+
+  const page = await opencode.message.list({ sessionID: session.id, order: "asc" })
+  for (const message of page.data) {
+    if (message.type === "synthetic") console.log("SYNTHETIC", message.text.slice(0, 80).replaceAll("\n", " "))
+    if (message.type !== "assistant") continue
+    for (const part of message.content) {
+      if (part.type === "text") console.log("LEAD     ", part.text)
+      if (part.type === "tool") console.log("TOOL     ", part.name, part.state.status)
+    }
+  }
+  const children = await opencode.sessions.list({ parentID: session.id })
+  for (const child of children.data) console.log("child:", child.agent, child.outcome, JSON.stringify(child.tokens))
+} finally {
+  await watcher.close()
+  model.close()
+}</code></pre>
+    <pre><code class="language-text" data-file="실행 결과">[child session] ses_…
+TOOL      subagent completed
+LEAD      리뷰어에게 위임했습니다. 결과를 기다립니다.
+SYNTHETIC &lt;background-result kind="subagent" sessionID="ses_…" st
+LEAD      최종 보고: 리뷰어가 승인했습니다.
+child: reviewer succeeded {"input":100,"output":20,"reasoning":0,"cache":{"read":0,"write":0}}</code></pre>
+    <figure class="diagram">
+      <ol class="seq">
+        <li><span class="who">lead (부모)</span><span class="what"><code>subagent({ agent: "reviewer", … })</code> 호출 → 권한 규칙 통과 → 도구는 <strong>즉시</strong> 완료(자식 세션 ID 반환)</span></li>
+        <li><span class="who">lead (부모)</span><span class="what">“위임했다”고 답하고 턴 종료 → 부모는 idle</span></li>
+        <li><span class="who">reviewer (자식)</span><span class="what">자기 세션·자기 시스템 프롬프트·자기 권한으로 실행 → 종료</span></li>
+        <li><span class="who">하네스</span><span class="what">자식의 최종 답을 <code>&lt;background-result&gt;</code>로 감싸 부모 inbox에 synthetic 항목으로 넣는다</span></li>
+        <li><span class="who">lead (부모)</span><span class="what">새 실행이 시작되어 보고를 읽고 최종 답을 낸다</span></li>
+      </ol>
+      <figcaption>위임은 항상 백그라운드다. 그래서 호출 측은 “부모의 첫 idle”을 끝으로 착각하면 안 된다.</figcaption>
+    </figure>
+    <h4>과제</h4>
+    <ol>
+      <li>실행 결과의 각 줄을 위 5단계에 대응시키세요. <code>wait</code>가 두 번 필요한 이유를 설명하세요.</li>
+      <li><code>lead</code>의 허용 규칙을 지우고 실행하세요. 도구 호출은 어떤 상태로 기록됩니까? 모델에게는 무엇이 돌아갑니까?</li>
+      <li>스크립트 모델의 <code>requests</code>에서 자식 세션으로 간 요청을 찾아, 자식이 <strong>부모의 대화 이력을 받지 않았음</strong>을 확인하세요. 자식이 받은 것은 무엇입니까? (모듈 03의 브리프 계약)</li>
+      <li>워커를 두 개(<code>reviewer</code>, <code>tester</code>)로 늘리고 <code>lead</code>가 한 스텝에서 둘 다 위임하게 하세요. 보고는 몇 번, 어떤 순서로 도착합니까? 두 보고를 모두 받은 뒤에만 최종 답을 내게 하려면 어디를 고쳐야 합니까?</li>
+      <li>(도전) <code>reviewer</code>가 다시 subagent를 호출하게 해 <code>experimental.subagent_depth</code>의 한계를 관찰하세요.</li>
+    </ol>
+    <ul class="checklist">
+      <li><input type="checkbox" id="l75a"><label for="l75a">위임의 5단계를 실행 결과와 대응시켜 설명할 수 있다.</label></li>
+      <li><input type="checkbox" id="l75b"><label for="l75b">권한으로 위임 대상을 제한하고, 거부 시 동작을 확인했다.</label></li>
+      <li><input type="checkbox" id="l75c"><label for="l75c">자식의 컨텍스트가 격리되어 있음을 요청 기록으로 확인했다.</label></li>
+      <li><input type="checkbox" id="l75d"><label for="l75d">다중 워커의 보고 수집을 구현했다.</label></li>
+    </ul>
+    <details><summary>과제 4 힌트</summary><div class="inner"><p>보고는 자식이 끝나는 순서대로 각각 별도의 synthetic 항목으로 도착하고, 도착할 때마다 부모의 실행이 깨어날 수 있습니다. “모두 받았는가”는 모델이 이력을 보고 판단하거나(프롬프트로 지시), 호출 측 코드가 synthetic 항목 수를 세어 판단합니다. 어느 쪽이 더 믿을 만한지 생각해 보세요.</p></div></details>
+  </div>
+</section>
+
+<h2 id="capstone">캡스톤: 이슈 → 계획 → 구현 → 검토 하네스</h2>
+<p>이 과정의 설계 과제(실습 2-1, 3-1, 4-2)에서 만든 문서를 바탕으로, 하나의 이슈를 받아 변경과 검토 보고서까지 내는 하네스를 만듭니다.</p>
+
+<figure class="diagram">
+  <div class="flow">
+    <div class="node wide"><b>이슈</b><small>텍스트 입력</small></div><div class="arrow">→</div>
+    <div class="node accent wide"><b>① 분류</b><small>routing · generate</small></div><div class="arrow">→</div>
+    <div class="node violet wide"><b>② 계획</b><small>plan 에이전트 · 읽기 전용</small></div><div class="arrow">→</div>
+    <div class="node amber wide"><b>③ 승인</b><small>사람 · HITL</small></div><div class="arrow">→</div>
+    <div class="node green wide"><b>④ 구현</b><small>build 에이전트 · 좁은 권한</small></div><div class="arrow">→</div>
+    <div class="node red wide"><b>⑤ 검토</b><small>별도 세션 · evaluator</small></div><div class="arrow">→</div>
+    <div class="node wide"><b>보고서</b><small>변경 · 판정 · 비용</small></div>
+  </div>
+  <figcaption>⑤가 불합격이면 피드백을 들고 ④로 돌아간다(예산 내에서). 뼈대는 코드가, 각 단계의 내용은 에이전트가 맡는다.</figcaption>
+</figure>
+
+<h3 id="capstone-req">요구사항</h3>
+<div class="table-wrap"><table>
+  <thead><tr><th>#</th><th>요구사항</th><th>관련 모듈</th></tr></thead>
+  <tbody>
+    <tr><td>R1</td><td>이슈를 <code>question</code> / <code>change</code>로 분류하고, <code>question</code>이면 계획 단계의 답만 내고 종료한다</td><td>02 · 실습 7-2</td></tr>
+    <tr><td>R2</td><td>계획 단계는 파일을 수정할 수 없다. 이것을 프롬프트가 아니라 <strong>권한</strong>으로 보장한다</td><td>04 · 05</td></tr>
+    <tr><td>R3</td><td>계획을 사람에게 보여 주고 승인을 받은 뒤에만 구현으로 넘어간다. 거절 시 사유를 계획 단계에 되돌린다</td><td>02 · 실습 6-2</td></tr>
+    <tr><td>R4</td><td>구현 단계의 셸 명령은 허용 목록(<code>git status</code>, <code>git diff</code>, 테스트 명령)만 자동 허용, 나머지는 사람에게 묻는다</td><td>04 · 실습 6-2</td></tr>
+    <tr><td>R5</td><td>검토는 구현과 <strong>다른 세션, 읽기 전용 에이전트</strong>가 한다. 판정은 구조화된 형식(<code>{ pass, findings }</code>)으로 받고 방어적으로 파싱한다</td><td>03 · 실습 7-4</td></tr>
+    <tr><td>R6</td><td>불합격 시 피드백으로 재구현하되 최대 라운드를 둔다. 예산 소진 시 그 사실을 보고서에 명시한다</td><td>02 · 실습 7-4</td></tr>
+    <tr><td>R7</td><td>모든 도구 호출을 감사 로그(JSON Lines)로 남긴다</td><td>실습 6-3</td></tr>
+    <tr><td>R8</td><td>최종 보고서에 단계별 세션 ID, 결과, 토큰·비용 합계, 사람의 개입 횟수를 담는다</td><td>04 (관측)</td></tr>
+    <tr><td>R9</td><td>스크립트 모델로 <strong>결정적 테스트</strong> 3개 이상: 정상 경로, 계획 거절, 검토 불합격 후 예산 소진</td><td>04 (평가)</td></tr>
+  </tbody>
+</table></div>
+
+<h3 id="capstone-design">설계 문서 (구현 전에 작성)</h3>
+<ol>
+  <li><strong>패턴 지도</strong> — 각 단계가 어떤 패턴이고, 제어 흐름을 코드와 모델 중 누가 쥐는지. 왜 그렇게 나눴는지.</li>
+  <li><strong>세션·에이전트 표</strong> — 단계별 세션(새 세션 / 이어 가기 / <code>switchAgent</code>), 에이전트, 권한 규칙 전체.</li>
+  <li><strong>단계 간 계약</strong> — 각 단계가 다음 단계에 넘기는 것(브리프)과 받는 것(보고)의 형식.</li>
+  <li><strong>실패 모드 표</strong> — 최소 6개: 무엇이 잘못될 수 있고, 어떻게 감지하고, 어떻게 대응하는가.</li>
+  <li><strong>예산</strong> — 라운드, 스텝, 시간, 비용의 상한과 소진 시 동작.</li>
+</ol>
+
+<h3 id="capstone-skeleton">권장 구조</h3>
+<pre><code class="language-text" data-file="labs/capstone/">capstone/
+├── agents.ts        # 에이전트 정의 + 권한 규칙 (인라인 설정)
+├── audit.ts         # 감사 로그 플러그인 (R7)
+├── stages/
+│   ├── classify.ts  # R1
+│   ├── plan.ts      # R2
+│   ├── approve.ts   # R3 (사람 입력을 함수로 주입 → 테스트 가능)
+│   ├── implement.ts # R4
+│   └── review.ts    # R5
+├── pipeline.ts      # 단계 조율 · 예산 · 보고서 (R6, R8)
+├── main.ts          # 실제 실행 진입점
+└── pipeline.test.ts # 스크립트 모델 기반 테스트 (R9)</code></pre>
+<div class="callout tip">
+  <span class="label">설계 팁 · 사람도 주입 가능한 의존성으로</span>
+  <p>승인 단계를 <code>approve(plan): Promise&lt;{ ok: boolean; reason?: string }&gt;</code> 같은 함수로 받게 하면, 실제 실행에서는 터미널 입력을, 테스트에서는 고정 응답을 넣을 수 있습니다. 모델(스크립트 모델)과 사람(주입 함수)을 모두 대체할 수 있어야 하네스를 결정적으로 테스트할 수 있습니다.</p>
+</div>
+<div class="callout warn">
+  <span class="label">주의 · 실제 모델로 실행하기 전에</span>
+  <p>캡스톤은 파일을 수정하고 셸을 실행합니다. 실제 모델을 붙일 때는 버려도 되는 git 저장소를 작업 디렉터리로 쓰고, R4의 권한 규칙이 적용되는지 스크립트 모델로 먼저 확인하세요.</p>
+</div>
+
+<h3 id="capstone-rubric">평가 기준</h3>
+<div class="table-wrap"><table>
+  <thead><tr><th>영역</th><th>기본</th><th>우수</th></tr></thead>
+  <tbody>
+    <tr><td>설계 근거</td><td>각 단계의 패턴을 명명했다</td><td>대안과 비교해 선택 이유와 포기한 것을 적었다</td></tr>
+    <tr><td>권한</td><td>단계별 에이전트가 분리되어 있다</td><td>각 규칙이 왜 필요한지 설명되고, 금지된 행동을 시도하는 테스트가 있다</td></tr>
+    <tr><td>컨텍스트</td><td>단계마다 세션을 정했다</td><td>단계 간에 넘기는 내용이 최소화되어 있고 그 형식이 문서화되어 있다</td></tr>
+    <tr><td>견고성</td><td>정상 경로가 동작한다</td><td>파싱 실패·권한 거절·예산 소진·부분 실패가 모두 정의된 동작을 한다</td></tr>
+    <tr><td>관측</td><td>최종 결과를 출력한다</td><td>감사 로그와 보고서만으로 실행을 재구성할 수 있다</td></tr>
+    <tr><td>테스트</td><td>스크립트 모델 테스트가 있다</td><td>모델이 받은 요청(<code>requests</code>)까지 단언해 컨텍스트 조립을 검증한다</td></tr>
+  </tbody>
+</table></div>
+
+<h3 id="capstone-extend">확장 과제</h3>
+<ul>
+  <li>③ 승인 뒤 <code>switchAgent</code>로 같은 세션을 이어 가는 방식과 새 세션 방식을 둘 다 구현해 토큰 사용량을 비교한다.</li>
+  <li>⑤ 검토를 보안·테스트·가독성 세 워커로 병렬화하고 결과를 집계한다.</li>
+  <li>④ 구현을 <code>lead</code> 에이전트가 subagent에게 위임하는 구조로 바꾸고, 코드 조율 방식과 예측 가능성을 비교한다.</li>
+  <li><code>database.path</code>를 지정해, 승인 대기 중 프로세스를 재시작해도 이어서 진행되게 한다.</li>
+</ul>
+
+<h2 id="wrapup">과정을 마치며</h2>
+<div class="callout key">
+  <span class="label">가져갈 것</span>
+  <p>에이전트 엔지니어링은 모델을 똑똑하게 만드는 일이 아니라, <strong>모델이 일하는 환경</strong>을 설계하는 일입니다: 무엇을 보게 할지(컨텍스트), 무엇을 하게 할지(도구), 무엇을 못 하게 할지(권한), 언제 멈추게 할지(예산), 무슨 일이 있었는지 어떻게 알지(관측). OpenCode는 그 설계의 한 구현이고, 같은 질문은 다른 어떤 하네스에도 그대로 적용됩니다.</p>
+</div>
+
+<label class="complete"><input type="checkbox" data-module-done> <span>이 모듈을 완료했습니다</span></label>
+<div class="pager"></div>
+</div></main>
+<aside class="toc" aria-label="이 페이지 목차"></aside>
+</div>
+<script src="assets/course.js"></script>
+</body>
+</html>
