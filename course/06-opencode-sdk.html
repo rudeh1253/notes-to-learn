@@ -13,337 +13,358 @@
 
 <div class="eyebrow">MODULE 06</div>
 <h1>OpenCode SDK 아키텍처</h1>
-<p class="lead">SDK는 “OpenCode를 원격 조종하는 라이브러리”가 아니라 <strong>OpenCode 서버 자체를 내 프로세스에 조립하는 호스트</strong>입니다. 그 구조와 API 표면, 그리고 프로그램으로 에이전트를 다룰 때의 계약을 살핍니다.</p>
-<div class="chips"><span class="chip violet">사례 해부</span><span class="chip">약 180분</span><span class="chip green">실습 6-0 ~ 6-3</span><span class="chip amber">@opencode/sdk 2.6.3</span></div>
+<p class="lead">V1 SDK는 두 조각입니다: <strong>서버 프로세스를 띄우는 함수</strong>와 <strong>그 서버의 HTTP API를 부르는 생성된 클라이언트</strong>. 이 구조가 주는 것과 요구하는 것, 그리고 프로그램으로 에이전트를 다룰 때의 계약을 살핍니다.</p>
+<div class="chips"><span class="chip violet">사례 해부</span><span class="chip">약 180분</span><span class="chip green">실습 6-0 ~ 6-3</span><span class="chip amber">@opencode-ai/sdk 1.19.x</span></div>
 
 <div class="objectives">
   <h4>학습 목표</h4>
   <ul>
-    <li>임베디드 호스트·네트워크 클라이언트·플러그인의 차이와 선택 기준을 설명할 수 있다.</li>
-    <li><code>OpenCode.create()</code>가 무엇을 조립하고 무엇을 소유하는지 설명할 수 있다.</li>
-    <li>프롬프트 접수 → 대기 → 결과 조회의 흐름과 이벤트 스트림의 의미론을 코드로 다룰 수 있다.</li>
-    <li>권한 요청에 프로그램으로 응답하고, 플러그인으로 도구와 훅을 주입할 수 있다.</li>
-    <li>임베디드 실행이 갖는 보안·수명·영속성상의 함의를 말할 수 있다.</li>
+    <li>SDK가 서버를 띄우고 연결하는 과정을 프로세스 수준에서 설명할 수 있다.</li>
+    <li>SDK 클라이언트·플러그인·직접 HTTP 호출의 차이와 선택 기준을 말할 수 있다.</li>
+    <li>블로킹 프롬프트와 비동기 프롬프트 + 이벤트 스트림을 구분해 코드로 다룰 수 있다.</li>
+    <li>권한 요청에 프로그램으로 응답하고, 파일 기반 도구·플러그인으로 서버를 확장할 수 있다.</li>
+    <li>프로세스 경계가 만드는 운영상의 고려사항(수명, 버전, 인증, 설정 병합)을 말할 수 있다.</li>
   </ul>
 </div>
 
-<h2 id="three-ways">1. 세 가지 통합 방식</h2>
-<p>프로그램에서 OpenCode를 쓰는 길은 셋이고, 차이는 <strong>내 코드가 어디서 실행되는가</strong>입니다.</p>
-<div class="table-wrap"><table>
-  <thead><tr><th></th><th>네트워크 클라이언트</th><th>임베디드 SDK</th><th>플러그인</th></tr></thead>
-  <tbody>
-    <tr><td>패키지</td><td><code>@opencode/client</code></td><td><code>@opencode/sdk</code></td><td><code>@opencode/plugin</code></td></tr>
-    <tr><td>내 코드의 위치</td><td>서버 <em>밖</em>, 네트워크 너머</td><td>서버와 <em>같은 프로세스</em>, 서버의 주인</td><td>서버 <em>안</em>, 서버의 손님</td></tr>
-    <tr><td>서버 수명</td><td>따로 실행되는 서버에 접속</td><td>내 프로세스가 만들고 닫는다</td><td>서버가 플러그인을 로드·언로드</td></tr>
-    <tr><td>할 수 있는 일</td><td>API 호출, 이벤트 구독</td><td>왼쪽 전부 + 시작 옵션·플러그인 주입</td><td>변환·훅으로 서버 동작 자체를 변경</td></tr>
-    <tr><td>적합한 경우</td><td>실행 중인 OpenCode에 붙는 UI·봇·대시보드</td><td>자체 에이전트 제품, 배치 작업, 테스트 하네스</td><td>모든 클라이언트에 적용될 도구·정책·연동</td></tr>
-  </tbody>
-</table></div>
-<p>임베디드 SDK와 플러그인은 함께 씁니다. 호스트를 만들 때 플러그인을 넘기는 것이 SDK로 OpenCode를 커스터마이즈하는 공식 경로입니다.</p>
-
-<h2 id="embedded">2. 임베디드 호스트</h2>
-<p>공식 문서의 정의: <code>@opencode/sdk</code>는 OpenCode를 애플리케이션 안에서 직접 호스팅하며, 서버를 조립하고 API 호출을 <strong>메모리 안의 HTTP 라우터</strong>로 보낸다. HTTP 리스너를 열지 않고 클라이언트와 서버 사이에 네트워크 홉이 없다.</p>
+<h2 id="two-halves">1. SDK의 두 조각</h2>
 <figure class="diagram">
-  <div class="split">
-    <div>
-      <h4>V1 SDK — 프로세스 스폰</h4>
-      <div class="flow col">
-        <div class="node green wide"><b>내 프로세스</b><small>createOpencode()</small></div>
-        <div class="arrow">↓ <small>opencode serve 실행 · stdout에서 URL 파싱</small></div>
-        <div class="node accent wide"><b>HTTP + SSE</b><small>127.0.0.1:4096</small></div>
-        <div class="arrow">↓</div>
-        <div class="node violet wide"><b>opencode 프로세스</b><small>CLI가 설치되어 있어야 한다</small></div>
-      </div>
+  <div class="flow col">
+    <div class="node green wide"><b>내 프로세스 (Node.js)</b><small>@opencode-ai/sdk 를 import 한 프로그램</small></div>
+    <div class="flow">
+      <div class="node"><b>createOpencodeServer</b><small>프로세스 실행기</small></div>
+      <div class="node"><b>createOpencodeClient</b><small>생성된 HTTP 클라이언트</small></div>
     </div>
-    <div>
-      <h4>V2 SDK — 인프로세스 조립</h4>
-      <div class="flow col">
-        <div class="node green wide"><b>내 프로세스</b><small>OpenCode.create()</small></div>
-        <div class="arrow">↓ <small>함수 호출</small></div>
-        <div class="node accent wide"><b>같은 클라이언트 API</b><small>인메모리 라우터로 직접 전달</small></div>
-        <div class="arrow">↓</div>
-        <div class="node violet wide"><b>서버 라우터 + 코어 서비스</b><small>같은 프로세스 안. CLI 불필요</small></div>
-      </div>
-    </div>
+    <div class="arrow">↓ <small>① 자식 프로세스로 실행: opencode serve --hostname --port</small></div>
+    <div class="arrow">↑ <small>② 표준 출력에서 서버 URL 읽기</small></div>
+    <div class="arrow">↕ <small>③ HTTP 요청 · SSE 이벤트 구독</small></div>
+    <div class="node accent wide"><b>opencode 프로세스</b><small>CLI 실행 파일 (별도 설치) · 세션 · 루프 · 도구 · 권한</small></div>
+    <div class="arrow">↓ <small>시작할 때 읽는다</small></div>
+    <div class="node violet wide"><b>작업 디렉터리의 .opencode/</b><small>커스텀 도구 · 플러그인 · 에이전트 정의</small></div>
   </div>
-  <figcaption>V1은 SDK가 얇은 HTTP 클라이언트였고, V2는 SDK가 서버를 품는다. 바깥에서 보이는 API 모양은 네트워크 클라이언트와 같다.</figcaption>
+  <figcaption><code>createOpencode()</code>는 두 조각을 한 번에 부르는 편의 함수다. 이미 떠 있는 서버에는 클라이언트만 만들어 붙으면 된다.</figcaption>
 </figure>
-<p>이 변화가 주는 것과 요구하는 것:</p>
+<p><code>createOpencodeServer</code>가 실제로 하는 일은 단순합니다(1.19.5의 구현을 읽은 결과입니다).</p>
+<ol>
+  <li><code>opencode serve --hostname=… --port=…</code>를 자식 프로세스로 실행한다. <strong><code>opencode</code>가 PATH에 있어야 한다.</strong></li>
+  <li><code>config</code> 옵션을 JSON으로 직렬화해 환경 변수 <code>OPENCODE_CONFIG_CONTENT</code>로 넘긴다 → 모듈 05의 설정 계층 ⑥.</li>
+  <li>표준 출력에서 <code>opencode server listening on http://…</code> 줄을 찾아 URL을 얻는다. <code>timeout</code>(기본 5초) 안에 못 찾으면 실패한다.</li>
+  <li><code>{ url, close() }</code>를 돌려준다. <code>close()</code>는 자식 프로세스를 종료한다.</li>
+</ol>
 <div class="table-wrap"><table>
-  <thead><tr><th>얻는 것</th><th>책임지는 것</th></tr></thead>
+  <thead><tr><th>옵션</th><th>기본값</th><th>의미</th></tr></thead>
   <tbody>
-    <tr><td>배포 단순화: 별도 CLI·프로세스·포트 관리가 없다</td><td>호스트의 수명: 반드시 닫아야 자원(라우터·Location 서비스·파이버·플러그인 등록)이 해제된다</td></tr>
-    <tr><td>플러그인을 <em>값으로</em> 주입: 파일 경로가 아니라 import한 객체를 넘긴다</td><td>권한: 도구가 <strong>내 프로세스의 권한</strong>으로 실행된다</td></tr>
-    <tr><td>테스트 용이성: 호스트를 테스트마다 만들고 버릴 수 있다</td><td>영속성: 기본 데이터베이스가 <strong>메모리</strong>다. 재시작 후에도 세션을 유지하려면 경로를 지정한다</td></tr>
-    <tr><td>다른 런타임 지원: Cloudflare Durable Object용 진입점(<code>@opencode/sdk/workerd</code>)</td><td>동시성: 호스트 하나가 여러 세션을 처리하므로 한 프로세스의 자원을 공유한다</td></tr>
+    <tr><td><code>hostname</code></td><td><code>127.0.0.1</code></td><td>바인딩 주소</td></tr>
+    <tr><td><code>port</code></td><td><code>4096</code></td><td>포트. 실습에서는 <code>0</code>을 넘긴다(관찰: 이때도 4096에 떴다. 서버가 실제로 고른 주소는 반환된 <code>url</code>로 확인한다)</td></tr>
+    <tr><td><code>timeout</code></td><td><code>5000</code> ms</td><td>서버 기동을 기다리는 시간</td></tr>
+    <tr><td><code>signal</code></td><td>—</td><td><code>AbortSignal</code>. 중단되면 서버 프로세스를 끝낸다</td></tr>
+    <tr><td><code>config</code></td><td><code>{}</code></td><td>인라인 설정 객체. <code>opencode.json</code>과 같은 스키마</td></tr>
   </tbody>
 </table></div>
 
-<h2 id="contract">3. 하나의 계약, 여러 표면</h2>
-<p>클라이언트 코드는 손으로 쓴 것이 아니라 서버의 권위 있는 API 정의에서 <strong>생성</strong>됩니다. 같은 정의에서 Promise 클라이언트, Effect 클라이언트, 그리고 임베디드 호스트의 인터페이스가 나옵니다.</p>
-<figure class="diagram">
-  <div class="flow">
-    <div class="node violet wide"><b>서버의 API 정의</b><small>엔드포인트 · 입력 · 출력 · 오류</small></div><div class="arrow">→ <small>생성</small></div>
-    <div class="flow col" style="gap:6px">
-      <div class="node accent wide"><b>@opencode/client</b><small>Promise · fetch 기반</small></div>
-      <div class="node accent wide"><b>@opencode/client/effect</b><small>Effect 기반</small></div>
-      <div class="node green wide"><b>@opencode/sdk</b><small>같은 값·오류·스트림 + sessions · events 별칭</small></div>
-    </div>
-  </div>
-  <figcaption>문서의 표현대로, 임베디드 호스트는 <code>@opencode/client</code>와 같은 Promise 값·선언된 오류·요청 옵션·<code>AsyncIterable</code> 스트림을 쓴다.</figcaption>
-</figure>
-<p>그래서 호출 관례가 전부 같습니다.</p>
-<pre><code class="language-ts" data-file="호출 관례">// 모든 연산:  그룹.연산(입력, 요청옵션?)  →  Promise&lt;출력&gt;  또는  AsyncIterable&lt;이벤트&gt;
-const session = await opencode.sessions.create({ location: { directory: "/workspace" } })
-await opencode.sessions.prompt({ sessionID: session.id, text: "Review the current changes" })
-
-// 마지막 인자는 요청 옵션: 취소 신호와 요청별 헤더
-await opencode.sessions.list(undefined, { signal: AbortSignal.timeout(10_000) })
-
-// 스트리밍 엔드포인트는 비동기 이터러블
-for await (const event of opencode.events.subscribe()) console.log(event.type)</code></pre>
-<p>임베디드 호스트로 작성한 코드는 <code>opencode</code> 객체를 <code>OpenCode.make({ baseUrl })</code>로 만든 네트워크 클라이언트로 바꿔도 거의 그대로 동작합니다(<code>sessions</code>/<code>events</code> 별칭만 <code>session</code>/<code>event</code>로). 로컬에서 임베디드로 개발하고 운영에서 원격 서버에 붙이는 구성이 가능한 이유입니다.</p>
-
-<h2 id="create">4. <code>OpenCode.create()</code>: 무엇을 조립하는가</h2>
-<pre><code class="language-ts" data-file="호스트 생성 옵션 (타입 정의 기준)">import { OpenCode } from "@opencode/sdk"
-
-const opencode = await OpenCode.create({
-  // 시작할 때 등록할 플러그인. 이후에는 opencode.plugin(plugin) 으로 추가
-  plugins: [myPlugin],
-
-  // 설정 로딩 제어. content 는 인라인 설정(JSON 문자열)
-  config: { content: JSON.stringify({ model: "anthropic/claude-sonnet-5-5" }) },
-
-  // 기본은 메모리 DB. 경로를 주면 재시작 후에도 세션이 남는다
-  database: { path: "./sessions.db" },
-
-  // 임베디드 호스트는 기본적으로 조용하다. 로그를 받으려면 지정
-  log: { level: "warn", emit: (entry: OpenCode.LogEntry) =&gt; console.error(entry.message) },
-})
-
-try {
-  // ... 사용 ...
-} finally {
-  await opencode.close() // 반드시 닫는다
-}</code></pre>
+<h2 id="three-ways">2. 세 가지 통합 방식</h2>
 <div class="table-wrap"><table>
-  <thead><tr><th>옵션</th><th>역할</th></tr></thead>
+  <thead><tr><th></th><th>SDK 클라이언트</th><th>플러그인 · 커스텀 도구</th><th>직접 HTTP</th></tr></thead>
   <tbody>
-    <tr><td><code>plugins</code></td><td>호스트 전역 플러그인. 에이전트·모델·도구·동작을 커스터마이즈하는 주된 수단</td></tr>
-    <tr><td><code>config</code></td><td><code>content</code>(인라인 JSON), <code>file</code>, <code>directory</code>, <code>project</code> 등으로 설정 소스를 제어</td></tr>
-    <tr><td><code>database.path</code></td><td>세션 저장 위치. 생략하면 메모리</td></tr>
-    <tr><td><code>log</code></td><td><code>level</code>과 <code>emit(entry)</code>. 구조화된 로그 항목을 받는다</td></tr>
-    <tr><td><code>instances</code></td><td>세션 메타데이터로 키를 골라, 같은 디렉터리의 세션들이 서로 다른 플러그인 구성을 쓰게 한다 (예: 대화 스레드별 연동)</td></tr>
-    <tr><td><code>fetch</code></td><td>OpenCode 자신의 HTTP 요청(모델 호출, 웹 가져오기 등)에 쓸 fetch 교체</td></tr>
+    <tr><td>패키지</td><td><code>@opencode-ai/sdk</code></td><td><code>@opencode-ai/plugin</code></td><td>없음 (OpenAPI 명세)</td></tr>
+    <tr><td>코드의 위치</td><td>서버 <em>밖</em>, 내 프로세스</td><td>서버 <em>안</em></td><td>서버 밖, 어떤 언어든</td></tr>
+    <tr><td>할 수 있는 일</td><td>세션 생성·프롬프트·이벤트 구독·권한 응답</td><td>도구 추가, 실행 전후 가로채기, 모델 요청 수정</td><td>SDK와 동일</td></tr>
+    <tr><td>전달 방법</td><td>import해서 호출</td><td><code>.opencode/</code>의 <strong>파일</strong> 또는 npm 패키지</td><td><code>curl</code>, 임의의 HTTP 클라이언트</td></tr>
+    <tr><td>적합한 경우</td><td>자체 UI, 봇, 배치 작업, 테스트 하네스</td><td>모든 클라이언트에 적용될 도구·정책·연동</td><td>TypeScript가 아닌 환경</td></tr>
   </tbody>
 </table></div>
-<p>반환되는 호스트는 생성된 클라이언트 전체에 <code>sessions</code>·<code>events</code> 별칭, <code>plugin(plugin)</code>, <code>close()</code>, <code>Symbol.asyncDispose</code>를 더한 것입니다. 문서가 권하는 형태는 <code>await using opencode = await OpenCode.create()</code>이고, 명시적 자원 관리를 쓸 수 없으면 <code>close()</code>를 직접 부릅니다.</p>
-<div class="callout verified">
-  <span class="label">관찰 · 종료 순서</span>
-  <p>검증 환경(Node 24.20, 2.6.3)에서는 이벤트 구독을 <code>AbortSignal</code>로 먼저 끊은 뒤 호스트를 닫으면 프로세스가 종료되지 않는 경우가 있었습니다. <strong>호스트를 먼저 닫고</strong>, 그 결과로 끝나는 구독 루프의 오류를 삼키는 순서는 깔끔하게 종료됐습니다. 이 과정의 <code>watch()</code> 헬퍼가 그렇게 작성된 이유입니다.</p>
+<div class="callout key">
+  <span class="label">핵심 개념 · 프로세스 경계가 확장 방식을 결정한다</span>
+  <p>SDK 코드와 서버는 다른 프로세스입니다. 그래서 SDK로는 <strong>함수를 넘길 수 없습니다</strong>. “이 TypeScript 함수를 도구로 써라”는 서버 프로세스가 읽을 수 있는 파일로 전달해야 합니다. 조종(밖에서)과 확장(안에서)이 서로 다른 메커니즘인 이유입니다.</p>
 </div>
 
-<h2 id="surface">5. API 표면 지도</h2>
-<p>연산은 리소스 그룹별로 묶여 있습니다. 전부 외울 필요는 없고, 모듈 04의 구성 요소와 짝지어 위치를 알아 두면 됩니다.</p>
+<h2 id="contract">3. 하나의 계약, 생성된 클라이언트</h2>
+<p>서버는 자신의 API를 OpenAPI 3.1 명세로 기술하고(<code>GET /doc</code>), SDK의 클라이언트는 그 명세에서 생성됩니다. 손으로 쓴 래퍼가 아니라서 서버의 엔드포인트와 1:1로 대응합니다.</p>
+<p><code>@opencode-ai/sdk</code> 1.19.x에는 클라이언트 표면이 <strong>둘</strong> 들어 있습니다. 같은 서버에 붙지만 호출 모양과 타입의 최신 정도가 다릅니다.</p>
+<div class="split">
+  <div>
+    <h4>기본 내보내기 — <code>@opencode-ai/sdk</code></h4>
+    <pre><code class="language-ts" data-file="path / body / query 스타일">import { createOpencodeClient } from "@opencode-ai/sdk"
+
+await client.session.prompt({
+  path: { id: sessionID },
+  body: { parts: [{ type: "text", text: "hi" }] },
+})</code></pre>
+    <p>플러그인이 받는 <code>client</code>가 이 표면이다. 예전 예제 코드 대부분이 이 모양이다.</p>
+  </div>
+  <div>
+    <h4>하위 경로 — <code>@opencode-ai/sdk/v2</code></h4>
+    <pre><code class="language-ts" data-file="평평한 파라미터 스타일">import { createOpencodeClient } from "@opencode-ai/sdk/v2"
+
+await client.session.prompt({
+  sessionID,
+  parts: [{ type: "text", text: "hi" }],
+})</code></pre>
+    <p>1.19.x 서버의 현재 API(권한 요청, 질문, 구조화 출력 등)가 타입에 온전히 반영되어 있다.</p>
+  </div>
+</div>
+<div class="callout warn">
+  <span class="label">주의 · <code>/v2</code>는 “OpenCode V2”가 아니다</span>
+  <p><code>@opencode-ai/sdk/v2</code>는 <strong>V1 SDK 패키지 안의 2세대 클라이언트 표면</strong>이고, V1 서버(<code>opencode</code> 1.19.x)에 붙습니다. OpenCode V2의 SDK(<code>@opencode/sdk</code>)와는 다른 패키지입니다. 이 과정의 실습은 <code>@opencode-ai/sdk/v2</code>를 씁니다. 관찰: 기본 내보내기의 타입에는 <code>permission.asked</code> 이벤트나 <code>task</code> 권한 키가 없어서, 실습 6-2와 7-5를 타입 단언 없이 작성할 수 없었습니다.</p>
+</div>
+<p>호출 관례는 생성기(hey-api)의 것입니다. 모든 호출은 예외를 던지는 대신 <strong>결과 객체</strong>를 돌려줍니다.</p>
+<pre><code class="language-ts" data-file="호출 관례 (@opencode-ai/sdk/v2)">const result = await client.session.create({ title: "demo" })
+if (result.error) throw new Error(JSON.stringify(result.error)) // HTTP 오류는 여기로
+const session = result.data // 성공하면 여기에 값이
+
+// 두 번째 인자는 요청 옵션: 취소 신호, 헤더, 그리고 "오류면 던져라"
+const strict = await client.session.get({ sessionID: session.id }, { throwOnError: true })
+console.log(strict.data.title) // throwOnError 이면 data 가 undefined 가 아니다
+
+// 클라이언트를 만들 때 directory 를 묶어 두면 모든 요청에 실린다. 호출마다 바꿀 수도 있다
+const other = await client.session.list({ directory: "/another/project" })</code></pre>
+<p>실습의 <code>unwrap()</code> 헬퍼는 이 <code>{ data, error }</code>를 “실패하면 예외”로 바꾸는 한 줄짜리 함수입니다.</p>
+
+<h2 id="surface">4. API 표면 지도</h2>
 <div class="table-wrap"><table>
   <thead><tr><th>그룹</th><th>대표 연산</th><th>대응하는 구성 요소</th></tr></thead>
   <tbody>
-    <tr><td><code>sessions</code></td><td><code>create</code> · <code>get</code> · <code>list</code> · <code>prompt</code> · <code>generate</code> · <code>interrupt</code> · <code>fork</code> · <code>compact</code> · <code>switchAgent</code> · <code>switchModel</code> · <code>update</code> · <code>remove</code> · <code>context</code> · <code>diff</code></td><td>세션 런타임</td></tr>
-    <tr><td><code>message</code></td><td><code>list</code> (페이지 단위, 타입 필터)</td><td>상태 저장소(이력)</td></tr>
-    <tr><td><code>events</code></td><td><code>subscribe</code></td><td>이벤트 스트림</td></tr>
-    <tr><td><code>permission</code></td><td><code>list</code> · <code>get</code> · <code>reply</code> · <code>saved.*</code></td><td>정책 엔진</td></tr>
-    <tr><td><code>agent</code></td><td><code>list</code> · <code>get</code></td><td>에이전트 레지스트리</td></tr>
-    <tr><td><code>model</code> · <code>provider</code> · <code>credential</code></td><td><code>list</code> · <code>default</code> · <code>get</code></td><td>모델 게이트웨이</td></tr>
-    <tr><td><code>plugin</code> · <code>config</code> · <code>location</code></td><td><code>list</code> · <code>get</code> · <code>reload</code></td><td>확장 계층 · 설정</td></tr>
-    <tr><td><code>worktree</code> · <code>vcs</code> · <code>file</code></td><td><code>create</code> · <code>refresh</code> · <code>diff</code> · <code>read</code></td><td>작업 공간</td></tr>
-    <tr><td><code>experimental.*</code></td><td><code>session.wait</code> · <code>generate.text</code> 등</td><td>안정화 중인 연산</td></tr>
+    <tr><td><code>session</code></td><td><code>create</code> · <code>get</code> · <code>list</code> · <code>children</code> · <code>status</code> · <code>prompt</code> · <code>promptAsync</code> · <code>messages</code> · <code>abort</code> · <code>fork</code> · <code>summarize</code> · <code>revert</code> · <code>diff</code> · <code>shell</code> · <code>command</code> · <code>delete</code></td><td>세션 런타임 · 상태 저장소</td></tr>
+    <tr><td><code>event</code></td><td><code>subscribe</code></td><td>이벤트 스트림</td></tr>
+    <tr><td><code>permission</code> · <code>question</code></td><td><code>list</code> · <code>reply</code> (· <code>reject</code>)</td><td>정책 엔진 · 사람의 개입</td></tr>
+    <tr><td><code>app</code></td><td><code>agents</code> · <code>log</code></td><td>에이전트 레지스트리 · 로그</td></tr>
+    <tr><td><code>tool</code></td><td><code>ids</code> · <code>list</code></td><td>도구 레지스트리</td></tr>
+    <tr><td><code>config</code> · <code>provider</code> · <code>auth</code></td><td><code>get</code> · <code>update</code> · <code>providers</code> · <code>list</code> · <code>set</code></td><td>설정 · 모델 게이트웨이</td></tr>
+    <tr><td><code>file</code> · <code>find</code> · <code>vcs</code></td><td><code>read</code> · <code>status</code> · <code>text</code> · <code>files</code> · <code>symbols</code> · <code>get</code></td><td>작업 공간 조회</td></tr>
+    <tr><td><code>mcp</code> · <code>command</code> · <code>project</code> · <code>path</code> · <code>instance</code> · <code>global</code></td><td><code>status</code> · <code>list</code> · <code>current</code> · <code>dispose</code> · <code>health</code></td><td>확장 · 런타임 관리</td></tr>
   </tbody>
 </table></div>
-<div class="callout warn">
-  <span class="label">주의 · experimental과 deprecated</span>
-  <p>실습에서 쓰는 <code>experimental.session.wait</code>는 이름 그대로 실험적 연산입니다. 타입 정의에는 “다음 마이너에서 제거” 표시가 붙은 별칭도 여럿 있습니다. V2 SDK는 마이너 버전 사이에도 표면이 움직이므로 <strong>버전을 고정</strong>하고, 올릴 때는 타입 체크로 변경을 잡으세요.</p>
-</div>
+<p>전부 외울 필요는 없습니다. 실습에서 쓰는 것은 <code>session</code>, <code>event</code>, <code>permission</code>, <code>app</code>, <code>tool</code>, <code>config</code>의 몇 개 연산뿐입니다.</p>
 
-<h2 id="prompting">6. 세션과 프롬프트</h2>
+<h2 id="prompting">5. 세션과 프롬프트</h2>
 
 <h3 id="session-create">세션 만들기</h3>
-<pre><code class="language-ts" data-file="sessions.create 의 입력">const session = await opencode.sessions.create({
-  location: { directory: "/abs/path/to/workspace" }, // 어디서 실행할지 (설정·에이전트가 여기서 로드된다)
-  title: "refactor-auth",
-  agent: "plan", // 생략하면 기본 에이전트
-  model: { providerID: "anthropic", id: "claude-sonnet-5-5" }, // 생략하면 설정의 기본 모델
-  metadata: { ticket: "OPS-42" }, // 애플리케이션이 자유롭게 쓰는 값
-  permissions: [{ action: "edit", resource: "*", effect: "deny" }], // 세션 범위 규칙
-  parentID: undefined, // 자식 세션을 직접 만들 때
-})</code></pre>
+<pre><code class="language-ts" data-file="session.create">const session = unwrap(
+  await client.session.create({
+    title: "refactor-auth", // 생략하면 title 에이전트가 첫 프롬프트로 제목을 만든다 (모델 호출 1회 추가)
+    parentID: undefined, // 자식 세션을 직접 만들 때
+  }),
+)</code></pre>
+<p>세션에는 “어느 에이전트의 세션”이라는 고정 속성이 없습니다. <strong>에이전트와 모델은 프롬프트마다 지정</strong>하고, 생략하면 기본 에이전트(<code>build</code> 또는 <code>default_agent</code>)와 설정의 <code>model</code>이 쓰입니다.</p>
 
-<h3 id="prompt-flow">접수 → 대기 → 조회</h3>
-<figure class="diagram">
-  <ol class="seq">
-    <li><span class="who">sessions.prompt</span><span class="what">입력을 inbox에 접수하고 접수 정보(<code>id</code>, <code>delivery</code>)를 반환. <strong>결과를 반환하지 않는다</strong></span></li>
-    <li><span class="who">experimental.session.wait</span><span class="what">세션의 실행이 끝날 때까지 대기 (또는 이벤트로 직접 추적)</span></li>
-    <li><span class="who">message.list</span><span class="what">영속화된 이력을 읽는다. 마지막 <code>idle</code> 메시지의 <code>outcome</code>으로 성공 여부 확인</span></li>
-  </ol>
-  <figcaption>명령(접수)과 조회(결과)가 분리된 구조. 이 과정의 <code>runTurn()</code> 헬퍼가 세 호출을 묶는다.</figcaption>
-</figure>
+<h3 id="prompt-modes">두 가지 프롬프트 방식</h3>
+<div class="split">
+  <div class="card">
+    <span class="tag">블로킹</span><h4><code>session.prompt</code></h4>
+    <p>턴이 끝날 때까지 HTTP 응답이 오지 않는다. 반환값은 <strong>마지막 assistant 메시지</strong> <code>{ info, parts }</code>. 스크립트·배치·테스트에 맞다.</p>
+  </div>
+  <div class="card">
+    <span class="tag">비동기</span><h4><code>session.promptAsync</code></h4>
+    <p>접수만 하고 바로 <code>204</code>를 돌려준다. 진행과 완료는 이벤트(<code>session.idle</code>)나 <code>session.status</code>로 안다. UI와 장시간 작업에 맞다.</p>
+  </div>
+</div>
 <div class="table-wrap"><table>
-  <thead><tr><th><code>prompt</code> 입력 필드</th><th>용도</th></tr></thead>
+  <thead><tr><th>프롬프트 필드</th><th>용도</th></tr></thead>
   <tbody>
-    <tr><td><code>text</code></td><td>프롬프트 본문</td></tr>
-    <tr><td><code>files</code> · <code>agents</code> · <code>skills</code></td><td>첨부 파일, 에이전트 언급, 사용할 스킬</td></tr>
-    <tr><td><code>delivery</code></td><td><code>"steer"</code>(기본) 또는 <code>"queue"</code> — 실행 중인 세션에 대한 입력 큐 정책</td></tr>
-    <tr><td><code>id</code></td><td>접수 ID. 같은 ID로 재시도하면 중복 접수되지 않는다(멱등성)</td></tr>
-    <tr><td><code>metadata</code></td><td>이 입력에 붙이는 애플리케이션 메타데이터</td></tr>
+    <tr><td><code>parts</code></td><td>입력 내용. <code>text</code> · <code>file</code> · <code>agent</code>(하위 에이전트 지명) · <code>subtask</code></td></tr>
+    <tr><td><code>agent</code></td><td>이 턴을 처리할 에이전트 → <strong>핸드오프</strong>의 수단</td></tr>
+    <tr><td><code>model</code></td><td><code>{ providerID, modelID }</code> → 턴 단위 모델 라우팅</td></tr>
+    <tr><td><code>system</code></td><td>이 턴에만 덧붙는 시스템 지침</td></tr>
+    <tr><td><code>tools</code></td><td><code>{ bash: false }</code>처럼 이 턴에서 도구를 끄고 켠다</td></tr>
+    <tr><td><code>noReply</code></td><td>모델을 호출하지 않고 메시지만 이력에 넣는다 → 컨텍스트 주입</td></tr>
+    <tr><td><code>format</code></td><td><code>{ type: "json_schema", schema }</code> → 구조화 출력. 결과는 <code>info.structured</code></td></tr>
+    <tr><td><code>messageID</code></td><td>메시지 ID를 호출 측이 정한다</td></tr>
   </tbody>
 </table></div>
-<p>결과를 읽을 때 알아 둘 구조:</p>
-<pre><code class="language-ts" data-file="이력 읽기">const page = await opencode.message.list({ sessionID, order: "asc" })
-for (const message of page.data) {
-  if (message.type === "assistant") {
-    for (const part of message.content) {
-      if (part.type === "text") console.log(part.text)
-      if (part.type === "tool") console.log(part.name, part.state.status) // completed | error | ...
-    }
-    console.log(message.finish, message.tokens, message.cost) // 스텝 단위 집계
-  }
-  if (message.type === "idle") console.log(message.outcome) // succeeded | failed | interrupted
-}</code></pre>
-<div class="callout key">
-  <span class="label">핵심 개념</span>
-  <p>어시스턴트 메시지 하나가 <strong>스텝 하나</strong>에 대응합니다. 도구 호출이 있는 턴은 “도구를 호출한 메시지(finish = tool-calls)”와 “답한 메시지(finish = stop)”처럼 여러 어시스턴트 메시지로 남고, 턴의 끝에는 <code>idle</code> 메시지가 찍힙니다. 실패도 예외가 아니라 <code>outcome: "failed"</code>와 오류 정보로 <em>이력에</em> 기록됩니다.</p>
+<div class="callout verified">
+  <span class="label">관찰 · 구조화 출력의 구현</span>
+  <p><code>format</code>에 JSON 스키마를 주면 하네스는 모델 요청에 <code>StructuredOutput</code>이라는 <strong>도구를 하나 추가하고 도구 호출을 강제</strong>(<code>tool_choice: "required"</code>)했습니다. 모델이 그 도구를 호출한 인자가 <code>info.structured</code>가 됩니다. “JSON으로 답해 달라”는 부탁이 아니라 도구 계약으로 형식을 강제하는 방식입니다(실습 7-2).</p>
 </div>
 
-<h3 id="generate">세션을 오염시키지 않는 생성: <code>generate</code></h3>
-<p><code>sessions.generate({ sessionID, prompt })</code>는 세션의 맥락에서 일회성 텍스트를 생성하고 <code>text</code>·<code>tokens</code>·<code>cost</code>를 돌려주지만, <strong>이력에 남지 않습니다</strong>. 분류·판정·제목처럼 대화의 일부가 아닌 보조 호출에 맞습니다. 모듈 07의 라우팅 실습에서 분류기로 씁니다.</p>
+<h3 id="reading">결과 읽기</h3>
+<pre><code class="language-ts" data-file="이력 읽기">const messages = unwrap(await client.session.messages({ sessionID }))
+for (const message of messages) {
+  if (message.info.role === "assistant") {
+    console.log(message.info.finish, message.info.tokens, message.info.cost) // 스텝 단위 집계
+    if (message.info.error) console.log("failed:", message.info.error.name)
+  }
+  for (const part of message.parts) {
+    if (part.type === "text") console.log(part.text)
+    if (part.type === "tool") console.log(part.tool, part.state.status) // pending | running | completed | error
+  }
+}</code></pre>
+<div class="callout key">
+  <span class="label">핵심 개념 · 실패는 세 곳에서 온다</span>
+  <p>(1) <strong>HTTP 수준</strong>: 결과의 <code>error</code> — 잘못된 요청, 없는 세션. (2) <strong>턴 수준</strong>: assistant 메시지의 <code>info.error</code> — 프로바이더 인증 실패, 출력 길이 초과, 중단. (3) <strong>도구 수준</strong>: tool 파트의 <code>state.status === "error"</code> — 권한 거절, 실행 실패. (3)은 턴의 실패가 아닙니다. 모델이 오류를 읽고 다음 행동을 정합니다. 조율 코드는 (1)과 (2)를 확인해야 합니다.</p>
+</div>
 
-<h2 id="event-stream">7. 이벤트 스트림</h2>
-<p><code>events.subscribe()</code>는 타입이 판별 유니온인 비동기 이터러블을 돌려줍니다. <code>event.type</code>으로 좁히면 <code>event.data</code>의 타입이 따라옵니다.</p>
-<pre><code class="language-ts" data-file="이벤트 다루기">for await (const event of opencode.events.subscribe()) {
+<h2 id="event-stream">6. 이벤트 스트림</h2>
+<pre><code class="language-ts" data-file="이벤트 다루기">const abort = new AbortController()
+const events = await client.event.subscribe(undefined, { signal: abort.signal })
+
+for await (const event of events.stream) {
   switch (event.type) {
-    case "session.text.delta":
-      process.stdout.write(event.data.delta) // 실시간 텍스트 조각
+    case "message.part.delta": // 스트리밍 중인 텍스트 조각
+      process.stdout.write(event.properties.delta)
       break
-    case "session.tool.called":
-      console.log("tool input:", event.data.input)
+    case "message.part.updated": // 파트의 현재 상태 전체
+      if (event.properties.part.type === "tool") console.log(event.properties.part.tool, event.properties.part.state.status)
       break
-    case "permission.asked":
-      // event.data.action, event.data.resources → 승인 여부 결정
+    case "permission.asked": // 루프가 멈춰 응답을 기다린다
+      console.log(event.properties.permission, event.properties.patterns)
       break
-    case "session.execution.succeeded":
-      console.log("done:", event.data.sessionID)
+    case "session.idle": // 턴 종료
+      console.log("done:", event.properties.sessionID)
       break
   }
 }
-
-// 필요한 타입만 받기 (server.connected 는 항상 함께 온다)
-opencode.events.subscribe({ types: ["permission.asked", "session.execution.succeeded"] })</code></pre>
-<p>공식 문서가 명시하는 의미론을 정리하면:</p>
+// 끝낼 때: abort.abort()</code></pre>
 <div class="table-wrap"><table>
   <thead><tr><th>성질</th><th>내용</th><th>설계에 미치는 영향</th></tr></thead>
   <tbody>
-    <tr><td>지연 연결</td><td>구독 객체를 만드는 것만으로는 연결되지 않고, 소비를 시작할 때 열린다</td><td>프롬프트를 보내기 <em>전에</em> 소비 루프를 시작해 둔다</td></tr>
-    <tr><td>공유 연결</td><td>클라이언트당 하나의 연결을 구독자들이 공유한다</td><td>구독자를 여러 개 만들어도 비용이 크지 않다</td></tr>
-    <tr><td>역압</td><td>공유 소스는 활성 구독자가 각 이벤트를 받을 때까지 기다린다</td><td>루프 안에서 느린 작업을 하지 말고 버퍼에 넣은 뒤 처리한다</td></tr>
-    <tr><td>실시간 전용</td><td>재생도 자동 재연결도 없다</td><td>상태의 진실은 조회 API에서 얻는다. 이벤트는 갱신 신호다</td></tr>
-    <tr><td>전역 스트림</td><td>모든 세션의 이벤트가 한 스트림으로 온다</td><td><code>event.data.sessionID</code>로 걸러야 한다. 자식 세션의 이벤트도 여기로 온다</td></tr>
+    <tr><td>판별 유니온</td><td><code>event.type</code>으로 좁히면 <code>event.properties</code>의 타입이 따라온다</td><td><code>switch</code>로 안전하게 처리</td></tr>
+    <tr><td>실시간 전용</td><td>구독 이전의 이벤트는 오지 않는다</td><td>프롬프트를 보내기 <em>전에</em> 구독하고 <code>server.connected</code>를 확인한다. 상태의 진실은 조회 API</td></tr>
+    <tr><td>전역 스트림</td><td>그 디렉터리의 모든 세션 이벤트가 한 스트림으로 온다</td><td><code>sessionID</code>로 걸러야 한다. 자식 세션의 이벤트도 여기로 온다</td></tr>
+    <tr><td>별도 채널</td><td>HTTP 응답과 SSE는 서로 다른 연결이다</td><td>순서를 가정하지 않는다</td></tr>
+    <tr><td>수명</td><td>스트림은 열어 둔 채로 남는다</td><td><code>AbortSignal</code>로 닫지 않으면 프로세스가 끝나지 않는다</td></tr>
   </tbody>
 </table></div>
+<div class="callout verified">
+  <span class="label">관찰 · 응답이 이벤트보다 먼저 올 수 있다</span>
+  <p>실습 6-1의 출력을 보면 블로킹 <code>prompt</code>의 반환(<code>reply:</code> 줄)이 마지막 텍스트 파트 이벤트와 <code>session.idle</code>보다 <strong>먼저</strong> 찍혔습니다. “이벤트를 다 받은 뒤에 응답이 온다”고 가정한 코드는 틀립니다.</p>
+</div>
 
-<h2 id="permission-api">8. 권한 응답</h2>
-<p>세션이 <code>ask</code> 규칙에 걸리면 스텝이 멈추고 <code>permission.asked</code>가 발행됩니다. <strong>누군가 응답하기 전까지 실행은 진행되지 않습니다.</strong> 임베디드 환경에서 그 “누군가”는 여러분의 코드입니다.</p>
-<pre><code class="language-ts" data-file="승인 루프의 골격">for await (const event of opencode.events.subscribe({ types: ["permission.asked"] })) {
+<h2 id="permission-api">7. 권한 응답</h2>
+<p>도구 호출이 <code>ask</code> 규칙에 걸리면 그 도구 파트는 running인 채로 멈추고 <code>permission.asked</code>가 발행됩니다. <strong>누군가 응답하기 전까지 턴은 진행되지 않고, 블로킹 <code>prompt</code>도 반환되지 않습니다.</strong> SDK로 서버를 띄웠다면 그 “누군가”는 여러분의 코드입니다.</p>
+<pre><code class="language-ts" data-file="승인 루프의 골격">for await (const event of events.stream) {
   if (event.type !== "permission.asked") continue
-  const { id, sessionID, action, resources } = event.data
-  await opencode.permission.reply({
-    sessionID,
-    requestID: id,
-    decision: (await askHuman(action, resources)) ? "once" : "reject", // "always" 는 패턴을 저장
-    message: "거절 사유를 적으면 모델이 읽고 대안을 찾는다", // 선택
+  const request = event.properties // { id, sessionID, permission, patterns, always, metadata, tool }
+  const approved = await askHuman(request.permission, request.patterns)
+  await client.permission.reply({
+    requestID: request.id,
+    reply: approved ? "once" : "reject", // "always" 는 request.always 의 패턴을 이후에도 허용
+    message: approved ? undefined : "거절 사유를 적으면 모델이 읽고 대안을 찾는다",
   })
 }</code></pre>
 <div class="table-wrap"><table>
   <thead><tr><th>환경</th><th>권한 전략</th></tr></thead>
   <tbody>
     <tr><td>대화형 (사람이 지켜본다)</td><td><code>ask</code> 규칙 + 승인 UI. 위험한 행동만 묻도록 좁힌다</td></tr>
-    <tr><td>무인 (CI, 배치)</td><td><code>ask</code>를 남기지 않는다. 필요한 것은 <code>allow</code>, 나머지는 <code>deny</code>로 확정. 또는 자동 응답 정책을 코드로</td></tr>
-    <tr><td>서비스 내장 (다른 사람의 입력을 처리)</td><td>기본 정책을 <code>* * deny</code>로 뒤집고 필요한 것만 연다. 셸은 허용 목록으로</td></tr>
+    <tr><td>무인 (CI, 배치)</td><td><code>ask</code>를 남기지 않는다. 필요한 것은 <code>allow</code>, 나머지는 <code>deny</code>로 확정. 기본값이 <code>ask</code>인 <code>external_directory</code>도 잊지 말 것</td></tr>
+    <tr><td>서비스 내장 (다른 사람의 입력을 처리)</td><td><code>"*": "deny"</code>로 시작해 필요한 것만 연다. 셸은 허용 목록으로</td></tr>
   </tbody>
 </table></div>
+<p><code>question</code> 도구도 같은 구조입니다. 모델이 사용자에게 질문하면 <code>question.asked</code>가 오고, <code>client.question.reply</code>로 답할 때까지 멈춥니다. 무인 실행에서는 <code>"question": "deny"</code>로 꺼 두는 것이 안전합니다.</p>
 
-<h2 id="plugins">9. 플러그인 주입</h2>
-<p>임베디드 호스트의 커스터마이즈는 플러그인으로 합니다. 파일로 배치하는 대신 <strong>값으로 넘긴다</strong>는 점만 다르고, API는 모듈 05의 변환·훅 그대로입니다.</p>
-<pre><code class="language-ts" data-file="호스트에 플러그인 넘기기 (공식 문서 예시)">import { Plugin } from "@opencode/plugin"
-import { OpenCode } from "@opencode/sdk"
-
-const plugin = Plugin.define({
-  id: "customize-agent",
-  async setup(ctx) {
-    await ctx.agent.transform((agents) =&gt; {
-      agents.update("build", (agent) =&gt; {
-        agent.description = "Builds features and fixes bugs for our team"
-      })
-    })
-  },
-})
-
-await using opencode = await OpenCode.create({ plugins: [plugin] })</code></pre>
-<p>커스텀 도구의 계약은 모듈 04의 일반형과 같습니다. <code>ctx.tool.transform</code>의 편집기에 <code>name</code>·<code>description</code>·<code>input</code>(JSON Schema)·<code>execute</code>를 넘기고, 실행기는 <code>{ content }</code>를 반환합니다. 실행 컨텍스트에는 취소 신호 <code>signal</code>과 진행 보고 <code>progress()</code>가 있습니다.</p>
-<div class="callout tip">
-  <span class="label">설계 팁 · 도구 안에서 권한을 물을 수 있다</span>
-  <p>커스텀 도구가 위험한 일을 한다면 실행기 안에서 <code>ctx.permission.assert({ sessionID, action, resources, … })</code>를 호출해 세션의 권한 규칙으로 평가받을 수 있습니다. action 이름이 문자열이므로 <code>deploy</code> 같은 <strong>자체 action</strong>을 정의하고, 설정의 규칙으로 통제하게 됩니다.</p>
-</div>
-
-<h2 id="models">10. 모델 연결</h2>
+<h2 id="extending">8. 서버 확장: 파일로 전달한다</h2>
 <div class="split">
-  <div class="card"><span class="tag">실습 기본값</span><h4>스크립트 모델</h4><p>로컬에서 OpenAI 호환 엔드포인트를 흉내 내는 작은 서버. 인라인 설정으로 커스텀 프로바이더로 등록한다. 결정적이고 무료이며, 모델이 받은 요청을 그대로 들여다볼 수 있다.</p></div>
-  <div class="card"><span class="tag">실제 동작 확인</span><h4>실제 모델</h4><p>프로바이더의 API 키 환경 변수를 설정하면 카탈로그의 해당 프로바이더가 활성화된다. 세션을 만들 때 <code>model</code>을 지정하거나 설정의 <code>model</code>로 기본값을 정한다.</p></div>
-</div>
-<pre><code class="language-ts" data-file="실제 모델로 바꾸기">// 1) 환경 변수로 자격 증명 제공 (예: ANTHROPIC_API_KEY=... npx tsx m6/hello.ts)
-// 2) 스크립트 모델 설정을 빼고 호스트 생성
-const opencode = await OpenCode.create()
+  <div>
+    <h4>커스텀 도구 — <code>.opencode/tools/&lt;이름&gt;.ts</code></h4>
+    <pre><code class="language-ts" data-file=".opencode/tools/deploy.ts">import { tool } from "@opencode-ai/plugin"
 
-// 3) 사용할 수 있는 모델 확인 (Location 이 준비된 뒤에 채워진다)
-const models = await opencode.model.list({ location: { directory: workspace } })
-for (const model of models.data) console.log(`${model.providerID}/${model.id}`)
-
-// 4) 세션에 모델 지정
-const session = await opencode.sessions.create({
-  location: { directory: workspace },
-  model: { providerID: "anthropic", id: "claude-sonnet-5-5" },
+export default tool({
+  description: "Deploy to an environment",
+  args: {
+    env: tool.schema.enum(["staging", "prod"]),
+  },
+  async execute(args, context) {
+    // 도구 안에서 권한을 물을 수 있다
+    await context.ask({
+      permission: "deploy",
+      patterns: [args.env],
+      always: [args.env],
+      metadata: {},
+    })
+    return `deployed to ${args.env}`
+  },
 })</code></pre>
-<div class="callout verified">
-  <span class="label">관찰</span>
-  <p>자격 증명이 전혀 없는 환경에서도 <code>opencode</code> 프로바이더의 무료 모델 목록은 나타났지만, 실제 호출은 무료 사용 한도 오류(<code>provider.free-limit</code>)로 실패했습니다. 이때도 호출은 예외를 던지지 않고 <code>idle</code> 메시지의 <code>outcome: "failed"</code>로 기록되었습니다. <code>ANTHROPIC_API_KEY</code>를 설정하자 <code>anthropic</code> 프로바이더와 모델 목록이 활성화되는 것을 확인했습니다(실제 호출까지는 검증하지 않았습니다).</p>
+  </div>
+  <div>
+    <h4>도구 계약의 요소</h4>
+    <ul>
+      <li><strong>이름</strong>: 파일 이름</li>
+      <li><strong>설명</strong>: 모델이 언제 쓸지 판단하는 근거</li>
+      <li><strong>인자</strong>: Zod 스키마 (<code>tool.schema</code>). 모델에는 JSON Schema로 전달된다</li>
+      <li><strong>실행</strong>: 문자열 또는 <code>{ title, output, metadata }</code> 반환</li>
+      <li><strong>컨텍스트</strong>: <code>sessionID</code>, <code>agent</code>, <code>directory</code>, 취소 신호 <code>abort</code>, 진행 표시 <code>metadata()</code>, 권한 요청 <code>ask()</code></li>
+    </ul>
+    <p>모듈 04의 도구 계약 일반형과 같은 구성입니다.</p>
+  </div>
 </div>
+<p>플러그인(<code>.opencode/plugins/*.ts</code>)은 모듈 05의 훅 표 그대로입니다. SDK 관점에서 기억할 것은 세 가지입니다.</p>
+<ul>
+  <li>도구와 플러그인은 <strong>작업 디렉터리의 <code>.opencode/</code></strong>(또는 전역 설정 디렉터리)에서 로드된다. 클라이언트의 <code>directory</code>가 어떤 확장이 적용될지를 결정한다.</li>
+  <li>서버 프로세스 안에서 실행되므로 <code>console.log</code>는 내 프로세스의 터미널에 나오지 않는다. 파일에 쓰거나 <code>client.app.log()</code>를 쓴다.</li>
+  <li>플러그인이 받는 <code>client</code>로 서버 API를 다시 부를 수 있다(세션 생성, 프롬프트 등).</li>
+</ul>
+<div class="callout verified">
+  <span class="label">관찰 · 커스텀 도구의 권한은 도구가 직접 묻는다</span>
+  <p>설정에 <code>"permission": { "word_count": "ask" }</code>처럼 <strong>도구 이름</strong>으로 규칙을 적어도 커스텀 도구는 묻지 않고 실행되었습니다. 반면 위 <code>deploy</code> 도구처럼 실행기 안에서 <code>context.ask()</code>를 부르면, 그 <code>permission</code> 문자열이 <strong>자체 권한 종류</strong>가 됩니다. 설정의 <code>"permission": { "deploy": { "staging": "allow", "prod": "ask" } }</code>에 따라 <code>staging</code>은 바로 실행되고 <code>prod</code>는 <code>permission.asked</code>가 발행되어, 내장 도구와 같은 승인 흐름을 탔습니다. 위험한 커스텀 도구는 권한 확인을 스스로 설계해야 합니다.</p>
+</div>
+
+<h2 id="models">9. 모델 연결</h2>
+<div class="split">
+  <div class="card"><span class="tag">실습 기본값</span><h4>스크립트 모델</h4><p>로컬에서 OpenAI 호환 엔드포인트를 흉내 내는 작은 서버. 설정의 <code>provider</code>에 커스텀 프로바이더로 등록한다. 결정적이고 무료이며, 모델이 받은 요청을 그대로 들여다볼 수 있다.</p></div>
+  <div class="card"><span class="tag">실제 동작 확인</span><h4>실제 모델</h4><p>프로바이더 자격 증명은 환경 변수(예: <code>ANTHROPIC_API_KEY</code>)나 <code>opencode providers login</code>으로 등록한다. 모델은 설정의 <code>model</code> 또는 프롬프트의 <code>model</code>로 고른다.</p></div>
+</div>
+<pre><code class="language-ts" data-file="커스텀 프로바이더 설정 (스크립트 모델이 쓰는 형태)">const config = {
+  model: "scripted/model", // provider/model
+  small_model: "scripted/model", // 제목 생성 등 보조 호출용
+  provider: {
+    scripted: {
+      npm: "@ai-sdk/openai-compatible", // 프로바이더 구현 패키지
+      name: "Scripted",
+      options: { baseURL: "http://127.0.0.1:PORT/v1", apiKey: "not-a-real-key" },
+      models: { model: { name: "Scripted Model" } },
+    },
+  },
+}</code></pre>
+<pre><code class="language-ts" data-file="실제 모델로 바꾸기">// 1) 자격 증명: ANTHROPIC_API_KEY=... npx tsx m6/hello.ts  (또는 opencode providers login)
+// 2) 스크립트 모델 설정 대신 실제 모델을 지정
+const host = await startHost({ model: "anthropic/claude-sonnet-5-5", autoupdate: false })
+
+// 3) 사용할 수 있는 프로바이더와 기본 모델 확인
+const { providers } = unwrap(await host.client.config.providers())
+for (const provider of providers) console.log(provider.id, Object.keys(provider.models).length, "models")
+
+// 4) 턴마다 모델을 바꿀 수도 있다
+await host.client.session.prompt({
+  sessionID,
+  model: { providerID: "anthropic", modelID: "claude-haiku-5-5" },
+  parts: [{ type: "text", text: "이 저장소를 한 문단으로 요약해줘" }],
+})</code></pre>
 <div class="callout warn">
   <span class="label">주의 · 실제 모델은 실제로 행동한다</span>
-  <p>기본 정책은 전부 허용입니다. 실제 모델을 붙이면 에이전트가 <code>labs/workspace</code> 밖의 파일을 읽거나 셸 명령을 실행할 수 있습니다. 실제 모델로 실습할 때는 <code>shell</code>과 <code>external_directory</code>를 <code>ask</code>나 <code>deny</code>로 두고, 중요한 디렉터리에서 실행하지 마세요. 사용량은 과금됩니다.</p>
+  <p>기본 권한은 대부분 허용입니다. 실제 모델을 붙이면 에이전트가 작업 디렉터리의 파일을 고치고 셸 명령을 실행할 수 있습니다. 실제 모델로 실습할 때는 <code>"bash": "ask"</code>, <code>"edit": "ask"</code>로 시작하고, 버려도 되는 디렉터리에서 실행하세요. 사용량은 과금됩니다. 이 과정의 실습 코드는 스크립트 모델로만 검증했고, 실제 모델 호출은 검증하지 않았습니다.</p>
 </div>
 
-<h2 id="considerations">11. 임베디드 실행의 설계 고려사항</h2>
+<h2 id="considerations">10. 프로세스 경계의 설계 고려사항</h2>
 <div class="table-wrap"><table>
   <thead><tr><th>주제</th><th>질문</th><th>권장</th></tr></thead>
   <tbody>
-    <tr><td>격리</td><td>도구가 내 프로세스의 권한으로 실행되어도 되는가?</td><td>컨테이너·전용 사용자·좁은 작업 디렉터리. 권한 규칙은 격리의 대체물이 아니라 보완이다</td></tr>
-    <tr><td>영속성</td><td>프로세스가 재시작되면 세션이 필요한가?</td><td>필요하면 <code>database.path</code>. 문서에 따르면 재시작 후 저장된 세션 메타데이터로 인스턴스가 복구된다</td></tr>
-    <tr><td>수명</td><td>요청마다 호스트를 만들 것인가?</td><td>호스트는 프로세스 수명 동안 하나를 유지한다. Location 준비에 시간이 든다</td></tr>
-    <tr><td>무인 실행</td><td><code>ask</code>에 응답할 주체가 있는가?</td><td>없으면 규칙을 확정하거나 자동 응답을 둔다. 대기에는 항상 타임아웃을 건다</td></tr>
-    <tr><td>예산</td><td>폭주를 무엇이 막는가?</td><td>에이전트의 <code>steps</code>, 호출 측 타임아웃 + <code>sessions.interrupt</code>, 세션의 <code>cost</code>·<code>tokens</code> 감시</td></tr>
-    <tr><td>관측</td><td>나중에 무슨 일이 있었는지 알 수 있는가?</td><td>이벤트를 자체 로그로 적재하고, 세션 ID를 업무 식별자(<code>metadata</code>)와 연결한다</td></tr>
+    <tr><td>수명</td><td>내 프로세스가 죽으면 서버는?</td><td><code>try/finally</code>에서 <code>close()</code>. 강제 종료된 경우 서버가 남을 수 있으니 <code>pgrep -fl "opencode serve"</code>로 확인한다</td></tr>
+    <tr><td>기동 시간</td><td>요청마다 서버를 띄울 것인가?</td><td>서버는 오래 유지하고 클라이언트만 새로 만든다. 기동에 수 초, <code>.opencode/</code> 의존성 첫 설치에는 수 분이 걸릴 수 있다</td></tr>
+    <tr><td>버전</td><td>CLI와 SDK가 어긋나면?</td><td>같은 버전으로 고정하고 <code>autoupdate: false</code>. 클라이언트가 서버 명세에서 생성된 것임을 기억한다</td></tr>
+    <tr><td>설정 병합</td><td>누구의 설정이 섞이는가?</td><td>전역 설정·전역 플러그인이 병합된다. 재현성이 필요하면 <code>XDG_CONFIG_HOME</code> 등으로 격리한다</td></tr>
+    <tr><td>영속성</td><td>세션은 어디에 남는가?</td><td>데이터 디렉터리의 SQLite. 내 프로그램이 만든 세션이 사용자의 TUI 세션 목록에도 보인다. 원치 않으면 <code>XDG_DATA_HOME</code>을 분리한다</td></tr>
+    <tr><td>보안</td><td>누가 이 포트에 접근할 수 있는가?</td><td><code>127.0.0.1</code> 유지. 노출해야 하면 <code>OPENCODE_SERVER_PASSWORD</code> + 클라이언트 <code>headers</code>에 Basic 인증</td></tr>
+    <tr><td>무인 실행</td><td><code>ask</code>와 질문에 응답할 주체가 있는가?</td><td>없으면 규칙을 확정한다. 대기에는 항상 타임아웃 + <code>session.abort</code></td></tr>
+    <tr><td>예산</td><td>폭주를 무엇이 막는가?</td><td>에이전트의 <code>steps</code>, 호출 측 타임아웃, assistant 메시지의 <code>cost</code>·<code>tokens</code> 감시</td></tr>
   </tbody>
 </table></div>
+<div class="callout verified">
+  <span class="label">관찰 · 고아 프로세스</span>
+  <p>검증 중에 스크립트를 타임아웃으로 강제 종료하자 <code>opencode serve</code> 자식 프로세스가 그대로 남았습니다(의존성 설치 중이던 서버는 SIGTERM에도 바로 끝나지 않았습니다). <code>finally</code>는 정상 종료와 예외에서만 실행됩니다. 장시간 서비스라면 종료 신호 처리와 기동 시 잔여 프로세스 점검이 필요합니다.</p>
+</div>
 
 <div class="quiz">
   <h4>자가 점검</h4>
   <ol>
-    <li><code>sessions.prompt</code>가 반환한 값에 어시스턴트의 답이 들어 있지 않은 이유는?
-      <details><summary>답 보기</summary><div class="inner"><p>프롬프트는 inbox에 접수될 뿐이고 실행은 비동기다. 반환값은 접수 정보다. 답은 실행이 끝난 뒤 이력 조회나 이벤트로 얻는다.</p></div></details></li>
-    <li>이벤트 소비 루프를 프롬프트 호출 <em>뒤</em>에 시작하면 무슨 문제가 생길 수 있는가?
-      <details><summary>답 보기</summary><div class="inner"><p>구독은 소비를 시작할 때 연결되고 과거 이벤트를 재생하지 않는다. 그 사이의 이벤트(특히 빠르게 지나가는 권한 요청이나 완료 이벤트)를 놓칠 수 있다.</p></div></details></li>
-    <li>임베디드 호스트로 만든 서비스를 원격 OpenCode 서버 방식으로 바꾸려 한다. 코드에서 달라지는 것은?
-      <details><summary>답 보기</summary><div class="inner"><p>호스트 생성이 <code>OpenCode.make({ baseUrl, headers })</code>로 바뀌고, <code>sessions</code>/<code>events</code> 별칭이 <code>session</code>/<code>event</code>가 된다. 플러그인을 값으로 주입할 수 없으므로 서버 쪽 설정으로 로드해야 한다. API 호출 자체는 같은 계약이라 그대로다.</p></div></details></li>
-    <li>무인 배치 작업에서 에이전트가 영원히 끝나지 않는다. 가장 먼저 의심할 것은?
-      <details><summary>답 보기</summary><div class="inner"><p>응답되지 않은 권한 요청(<code>ask</code>)이나 질문 도구. <code>permission.list</code>로 대기 중인 요청을 확인한다. 예방책은 규칙 확정과 대기 타임아웃이다.</p></div></details></li>
+    <li>SDK로 서버를 띄웠는데 “<code>Timeout waiting for server to start after 5000ms</code>”가 났다. 확인할 것 세 가지는?
+      <details><summary>답 보기</summary><div class="inner"><p>(1) 기본 <code>timeout</code>이 5초라 느린 환경에서는 모자라지 않은가(실습의 <code>startHost</code>는 30초를 준다). (2) <code>opencode serve</code>를 터미널에서 직접 실행하면 “listening” 줄이 나오는가 — SDK는 그 줄을 기다린다. (3) 같은 포트를 이미 쓰는 서버가 남아 있지 않은가. 참고로 서버가 시작하다 죽은 경우에는 다른 오류(<code>Server exited with code …</code>)가 나고, 거기에는 서버 출력이 함께 실린다.</p></div></details></li>
+    <li>커스텀 도구를 SDK 호출 인자로 넘길 수 없는 이유는?
+      <details><summary>답 보기</summary><div class="inner"><p>도구는 서버 프로세스 안에서 실행되는데 SDK 코드는 다른 프로세스다. 프로세스 경계를 넘을 수 있는 것은 직렬화 가능한 데이터(설정 JSON, HTTP 요청)뿐이므로, 실행 코드는 서버가 읽는 파일로 전달해야 한다.</p></div></details></li>
+    <li>블로킹 <code>prompt</code>가 영원히 반환되지 않는다. 가장 먼저 의심할 것은?
+      <details><summary>답 보기</summary><div class="inner"><p>응답되지 않은 권한 요청이나 질문. <code>client.permission.list()</code>·<code>client.question.list()</code>로 대기 중인 요청을 확인한다. 예방책은 규칙 확정, 이벤트 핸들러, 호출 측 타임아웃이다.</p></div></details></li>
+    <li>이벤트 구독을 프롬프트 호출 <em>뒤</em>에 시작하면 무슨 문제가 생기는가?
+      <details><summary>답 보기</summary><div class="inner"><p>스트림은 과거 이벤트를 재생하지 않는다. 그 사이에 지나간 권한 요청이나 <code>session.idle</code>을 놓쳐, 승인 루프가 응답하지 못하거나 완료 대기가 끝나지 않을 수 있다.</p></div></details></li>
+    <li>권한 거절로 도구가 실패했는데 <code>prompt</code>의 결과에는 <code>error</code>가 없다. 왜인가?
+      <details><summary>답 보기</summary><div class="inner"><p>도구 수준의 실패는 턴의 실패가 아니다. 거절 사유가 도구 오류로 모델에게 돌아가고, 모델이 그것을 읽고 다음 스텝을 이어 가 정상적으로 턴을 마쳤기 때문이다. 도구의 성패는 tool 파트의 <code>state</code>에서 확인한다.</p></div></details></li>
   </ol>
 </div>
 
@@ -353,24 +374,39 @@ const session = await opencode.sessions.create({
   <header><span class="kind">LAB 6-0 · 구현</span><h3>실습 환경과 공용 라이브러리</h3></header>
   <div class="body">
     <p>커리큘럼 개요의 <a href="index.html#setup">기본 환경</a> 위에 SDK를 설치하고, 이후 모든 실습이 쓰는 두 파일을 만듭니다.</p>
-    <pre><code class="language-bash" data-file="터미널 (labs/ 디렉터리)">npm install @opencode/sdk@2.6.3 @opencode/plugin@2.6.3
+    <pre><code class="language-bash" data-file="터미널 (labs/ 디렉터리)"># 1) CLI 확인: 1.x 여야 한다. 없으면 npm install -g opencode-ai@1.19.5
+opencode --version
+
+# 2) SDK 와 플러그인 타입: CLI 와 같은 버전으로 맞춘다
+npm install @opencode-ai/sdk@1.19.5 @opencode-ai/plugin@1.19.5
+
+# 3) 디렉터리
 mkdir -p lib m5 m6 m7 workspace
 echo "# sandbox" &gt; workspace/README.md</code></pre>
-    <div class="callout"><span class="label">참고</span><p>공식 문서의 설치 명령은 <code>bun add @opencode/sdk</code>입니다. 이 과정의 코드는 Node.js 24.20 + <code>tsx</code>로 검증했습니다. 의존 패키지가 커서 설치에 시간이 걸립니다.</p></div>
+    <h4>실행 환경 격리 (권장)</h4>
+    <p>서버는 여러분의 전역 설정을 병합하고, 세션을 실제 데이터 디렉터리에 저장합니다. 실습이 평소 쓰는 OpenCode 환경과 섞이지 않도록, 실습용 셸에서 다음을 먼저 실행하세요. 이 과정의 실행 결과는 모두 이렇게 격리한 상태에서 얻은 것입니다.</p>
+    <pre><code class="language-bash" data-file="터미널 (labs/ 디렉터리 · 실습용 셸마다 한 번)">export XDG_CONFIG_HOME="$PWD/.xdg/config" XDG_DATA_HOME="$PWD/.xdg/data"
+export XDG_CACHE_HOME="$PWD/.xdg/cache" XDG_STATE_HOME="$PWD/.xdg/state"</code></pre>
+    <div class="callout"><span class="label">참고</span><p>격리하면 저장해 둔 프로바이더 자격 증명도 보이지 않습니다. 스크립트 모델 실습에는 필요 없고, 실제 모델을 쓸 때는 환경 변수로 API 키를 주거나 격리를 풀면 됩니다. <code>.xdg/</code>도 <code>.gitignore</code>에 추가하세요.</p></div>
     <h4>① 스크립트 모델</h4>
     <p>OpenAI 호환 <code>/v1/chat/completions</code> 스트리밍 응답을 흉내 냅니다. 여러분이 넘긴 함수가 “모델”입니다: 요청(메시지·도구 목록)을 받아 텍스트를 답하거나 도구 호출을 돌려줍니다. 받은 요청은 <code>requests</code>에 쌓이므로 <strong>모델이 실제로 무엇을 받았는지</strong> 검사할 수 있습니다.</p>
     <pre><code class="language-ts" data-file="labs/lib/scripted-model.ts" data-verified>// 스크립트 모델: OpenAI 호환 /v1/chat/completions 를 흉내 내는 결정적(deterministic) 가짜 LLM.
 // 실제 모델 대신 "요청을 보고 다음 턴을 돌려주는 함수"를 꽂아 하네스의 동작만 관찰한다.
 import { createServer } from "node:http"
+import type { Config } from "@opencode-ai/sdk/v2"
 
 export type ChatMessage = { role: string; content?: unknown; tool_calls?: unknown[]; tool_call_id?: string }
 export type ChatRequest = { model: string; messages: ChatMessage[]; tools?: { function: { name: string; description?: string } }[] }
 export type Turn = { text: string } | { tool: string; input: Record&lt;string, unknown&gt; }
 export type Script = (request: ChatRequest) =&gt; Turn
 
-/** 메시지 content 를 문자열로 꺼낸다 (문자열이 아니면 JSON 으로 직렬화). */
-export const textOf = (message: ChatMessage | undefined): string =&gt;
-  typeof message?.content === "string" ? message.content : JSON.stringify(message?.content ?? "")
+/** 메시지 content 를 문자열로 꺼낸다. content 가 파트 배열이면 text 파트만 이어 붙인다. */
+export function textOf(message: ChatMessage | undefined): string {
+  const content = message?.content
+  if (typeof content === "string") return content
+  if (!Array.isArray(content)) return ""
+  return content.map((part: { text?: unknown }) =&gt; (typeof part.text === "string" ? part.text : "")).join("\n")
+}
 
 export async function startScriptedModel(script: Script) {
   const requests: ChatRequest[] = []
@@ -404,72 +440,94 @@ export async function startScriptedModel(script: Script) {
   return { baseURL: `http://127.0.0.1:${address.port}/v1`, requests, close: () =&gt; void server.close() }
 }
 
-/** 임베디드 호스트에 넘길 인라인 설정(JSON 문자열). extra 로 agents·permissions 등을 덧붙인다. */
-export function scriptedConfig(baseURL: string, extra: Record&lt;string, unknown&gt; = {}): string {
-  return JSON.stringify({
+/** opencode serve 에 넘길 설정(V1 형식). extra 로 agent·permission 등을 덧붙인다. */
+export function scriptedConfig(baseURL: string, extra: Config = {}): Config {
+  return {
     model: "scripted/model",
-    providers: {
+    small_model: "scripted/model",
+    autoupdate: false,
+    share: "disabled",
+    provider: {
       scripted: {
+        npm: "@ai-sdk/openai-compatible",
         name: "Scripted",
-        package: "@opencode/ai/providers/openai-compatible",
-        settings: { baseURL, apiKey: "not-a-real-key" },
+        options: { baseURL, apiKey: "not-a-real-key" },
         models: { model: { name: "Scripted Model" } },
       },
     },
     ...extra,
-  })
+  }
 }</code></pre>
     <h4>② 호스트 헬퍼</h4>
-    <pre><code class="language-ts" data-file="labs/lib/host.ts" data-verified>import { fileURLToPath } from "node:url"
-import type { OpenCode, OpenCodeEvent } from "@opencode/sdk"
-
-export type Host = OpenCode.Interface
+    <pre><code class="language-ts" data-file="labs/lib/host.ts" data-verified>// 호스트 헬퍼: opencode serve(자식 프로세스) + HTTP 클라이언트 + 이벤트 스트림을 한곳에서 다룬다.
+import { fileURLToPath } from "node:url"
+import { createOpencodeClient, createOpencodeServer, type Config, type Event, type OpencodeClient } from "@opencode-ai/sdk/v2"
 
 /** 에이전트가 작업하는 샌드박스 디렉터리 (labs/workspace) */
 export const workspace = fileURLToPath(new URL("../workspace", import.meta.url))
 
-/** 턴 1회: 프롬프트 접수(admit) → 실행 종료 대기 → 마지막 assistant 텍스트 반환 */
-export async function runTurn(opencode: Host, sessionID: string, text: string): Promise&lt;string&gt; {
-  await opencode.sessions.prompt({ sessionID, text })
-  await opencode.experimental.session.wait({ sessionID })
-  const page = await opencode.message.list({ sessionID, order: "desc", limit: 20 })
-  for (const message of page.data) {
-    if (message.type === "idle" &amp;&amp; message.outcome !== "succeeded") {
-      throw new Error(`turn ${message.outcome}: ${message.error?.message ?? "unknown"}`)
-    }
-    if (message.type !== "assistant") continue
-    let answer = ""
-    for (const part of message.content) if (part.type === "text") answer += part.text
-    if (answer) return answer
+export type Host = { client: OpencodeClient; url: string; close(): void }
+
+/**
+ * 서버를 띄우고 directory 에 묶인 클라이언트를 돌려준다.
+ * - createOpencodeServer: `opencode serve` 를 실행하고 설정을 환경 변수로 넘긴 뒤, 표준 출력에서 URL 을 읽는다.
+ * - createOpencodeClient: 그 URL 로 HTTP 요청을 보낸다. directory 는 요청마다 헤더로 실린다.
+ */
+export async function startHost(config: Config, directory: string = workspace): Promise&lt;Host&gt; {
+  const server = await createOpencodeServer({ port: 0, timeout: 30_000, config })
+  const client = createOpencodeClient({ baseUrl: server.url, directory })
+  return { client, url: server.url, close: () =&gt; server.close() }
+}
+
+/** SDK 호출은 예외를 던지지 않고 { data, error } 를 돌려준다. 실패를 예외로 바꿔 data 만 꺼낸다. */
+export function unwrap&lt;T&gt;(result: { data?: T; error?: unknown }): T {
+  if (result.error !== undefined || result.data === undefined) {
+    throw new Error(`opencode request failed: ${JSON.stringify(result.error ?? "no data")}`)
   }
-  throw new Error("assistant text not found")
+  return result.data
+}
+
+/** 턴 1회: 프롬프트를 보내고(끝날 때까지 블로킹) 마지막 assistant 메시지의 텍스트를 돌려준다. */
+export async function runTurn(client: OpencodeClient, sessionID: string, text: string, agent?: string): Promise&lt;string&gt; {
+  const reply = unwrap(await client.session.prompt({ sessionID, agent, parts: [{ type: "text", text }] }))
+  if (reply.info.error) throw new Error(`turn failed: ${reply.info.error.name}`)
+  let answer = ""
+  for (const part of reply.parts) if (part.type === "text") answer += part.text
+  return answer
 }
 
 /**
- * 이벤트 스트림을 백그라운드로 소비한다.
- * 끝낼 때는 반환된 close() 를 호출한다: 호스트를 먼저 닫고, 그 결과로 끝나는 구독을 정리한다.
+ * 이벤트 스트림(SSE)을 백그라운드로 소비한다. 연결이 확인된 뒤(server.connected)에 반환하므로,
+ * 이후에 보낸 프롬프트의 이벤트를 놓치지 않는다. 끝낼 때는 close() 를 호출한다.
  */
-export function watch(opencode: Host, onEvent: (event: OpenCodeEvent) =&gt; void | Promise&lt;void&gt;) {
-  let closing = false
+export async function watch(client: OpencodeClient, onEvent: (event: Event) =&gt; void | Promise&lt;void&gt;) {
+  const abort = new AbortController()
+  const events = await client.event.subscribe(undefined, { signal: abort.signal })
+  let connected = () =&gt; {}
+  const ready = new Promise&lt;void&gt;((resolve) =&gt; (connected = resolve))
   const done = (async () =&gt; {
     try {
-      for await (const event of opencode.events.subscribe()) await onEvent(event)
+      for await (const event of events.stream) {
+        if (event.type === "server.connected") connected()
+        await onEvent(event)
+      }
     } catch (error) {
-      if (!closing) throw error
+      if (!abort.signal.aborted) throw error
     }
   })()
+  await ready
   return {
     async close() {
-      closing = true
-      await opencode.close()
+      abort.abort()
       await done
     },
   }
 }</code></pre>
     <ul class="checklist">
-      <li><input type="checkbox" id="l60a"><label for="l60a">패키지를 설치했고 <code>npx tsc --noEmit</code>이 통과한다.</label></li>
-      <li><input type="checkbox" id="l60b"><label for="l60b"><code>runTurn</code>의 세 호출이 각각 수명주기의 어느 단계인지 설명할 수 있다.</label></li>
-      <li><input type="checkbox" id="l60c"><label for="l60c">스크립트 모델이 텍스트 응답과 도구 호출 응답을 어떻게 구분해 보내는지 코드에서 찾았다.</label></li>
+      <li><input type="checkbox" id="l60a"><label for="l60a"><code>opencode --version</code>이 1.x이고, 패키지를 같은 버전으로 설치했다.</label></li>
+      <li><input type="checkbox" id="l60b"><label for="l60b"><code>npx tsc --noEmit</code>이 통과한다.</label></li>
+      <li><input type="checkbox" id="l60c"><label for="l60c"><code>startHost</code>의 두 호출이 각각 1절 그림의 어느 화살표인지 설명할 수 있다.</label></li>
+      <li><input type="checkbox" id="l60d"><label for="l60d">스크립트 모델이 텍스트 응답과 도구 호출 응답을 어떻게 구분해 보내는지 코드에서 찾았다.</label></li>
     </ul>
   </div>
 </section>
@@ -478,9 +536,8 @@ export function watch(opencode: Host, onEvent: (event: OpenCodeEvent) =&gt; void
   <header><span class="kind">LAB 6-1 · 구현 + 관찰</span><h3>Hello, Agent: 프롬프트 수명주기와 이벤트 타임라인</h3></header>
   <div class="body">
     <p>도구를 한 번 호출하고 답하는 가장 작은 턴을 실행하면서, 이벤트를 시간순으로 찍어 모듈 05의 수명주기 그림을 눈으로 확인합니다.</p>
-    <pre><code class="language-ts" data-file="labs/m6/hello.ts" data-verified>// Lab 6-1: Hello, Agent — 프롬프트 접수 → 실행 → 이벤트 타임라인 → 결과 읽기
-import { OpenCode } from "@opencode/sdk"
-import { watch, workspace } from "../lib/host.js"
+    <pre><code class="language-ts" data-file="labs/m6/hello.ts" data-verified>// Lab 6-1: Hello, Agent — 서버 기동 → 프롬프트 → 이벤트 타임라인 → 결과 읽기
+import { startHost, unwrap, watch } from "../lib/host.js"
 import { scriptedConfig, startScriptedModel } from "../lib/scripted-model.js"
 
 // 1) 모델: 도구 결과를 아직 못 봤으면 glob 을 호출하고, 봤으면 답한다.
@@ -490,217 +547,272 @@ const model = await startScriptedModel((request) =&gt; {
   return { tool: "glob", input: { pattern: "*" } }
 })
 
-// 2) 호스트: OpenCode 서버를 프로세스 안에 조립한다 (HTTP 리스너 없음).
-const opencode = await OpenCode.create({ config: { content: scriptedConfig(model.baseURL) } })
+// 2) 호스트: opencode serve 를 자식 프로세스로 띄우고 HTTP 로 연결한다.
 const started = Date.now()
-const watcher = watch(opencode, (event) =&gt; {
-  if (!event.type.startsWith("session.")) return
-  const durable = "durable" in event ? `seq=${event.durable.seq}` : "live"
-  console.log(`+${String(Date.now() - started).padStart(4)}ms ${event.type.padEnd(30)} ${durable}`)
+const host = await startHost(scriptedConfig(model.baseURL))
+console.log(`server: ${host.url} (+${Date.now() - started}ms)`)
+
+// 3) 이벤트: 서버가 보내는 모든 변화가 { type, properties } 로 흘러온다.
+const watcher = await watch(host.client, (event) =&gt; {
+  const at = `+${String(Date.now() - started).padStart(5)}ms`
+  if (event.type === "message.part.updated") {
+    const part = event.properties.part
+    const detail = part.type === "tool" ? `tool ${part.tool} ${part.state.status}` : part.type
+    console.log(at, event.type.padEnd(22), detail)
+  }
+  if (event.type === "session.status") console.log(at, event.type.padEnd(22), event.properties.status.type)
+  if (event.type === "session.idle") console.log(at, event.type)
 })
 
 try {
-  // 3) 세션: Location(디렉터리)에 묶인 대화 단위
-  const session = await opencode.sessions.create({ location: { directory: workspace }, title: "hello-agent" })
+  // 4) 세션: 대화 이력의 단위. 클라이언트에 묶인 directory 에서 실행된다.
+  const session = unwrap(await host.client.session.create({ title: "hello" }))
 
-  // 4) 프롬프트는 "접수"만 하고 바로 돌아온다. 실행은 비동기로 진행된다.
-  const admitted = await opencode.sessions.prompt({ sessionID: session.id, text: "이 디렉터리에 무엇이 있나요?" })
-  console.log("admitted:", admitted.id, "delivery =", admitted.delivery)
+  // 5) 프롬프트: 턴이 끝날 때까지 기다렸다가 마지막 assistant 메시지 { info, parts } 를 돌려준다.
+  const reply = unwrap(
+    await host.client.session.prompt({ sessionID: session.id, parts: [{ type: "text", text: "이 디렉터리에 무엇이 있나요?" }] }),
+  )
+  console.log("reply:", reply.info.role, "finish =", reply.info.finish, "tokens =", JSON.stringify(reply.info.tokens))
 
-  // 5) 실행이 끝날 때까지 대기한 뒤, 영속화된 메시지를 읽는다.
-  await opencode.experimental.session.wait({ sessionID: session.id })
-  const page = await opencode.message.list({ sessionID: session.id, order: "asc" })
-  for (const message of page.data) {
-    if (message.type === "user") console.log("USER     ", message.text)
-    if (message.type === "idle") console.log("IDLE     ", message.outcome)
-    if (message.type !== "assistant") continue
-    for (const part of message.content) {
-      if (part.type === "text") console.log("ASSISTANT", part.text)
-      if (part.type === "tool") console.log("TOOL     ", part.name, part.state.status)
+  // 6) 이력: 메시지는 { info, parts } 쌍의 목록이다. 스텝마다 assistant 메시지가 하나씩 생긴다.
+  const messages = unwrap(await host.client.session.messages({ sessionID: session.id }))
+  for (const message of messages) {
+    for (const part of message.parts) {
+      if (part.type === "text") console.log(message.info.role.toUpperCase().padEnd(9), part.text)
+      if (part.type === "tool") console.log("TOOL     ", part.tool, part.state.status)
+      if (part.type === "step-finish") console.log("         ", "step-finish reason =", part.reason)
     }
-    console.log("          finish =", message.finish, "tokens =", JSON.stringify(message.tokens))
   }
 } finally {
   await watcher.close()
+  host.close()
   model.close()
 }</code></pre>
-    <pre><code class="language-text" data-file="실행 결과 (발췌)">admitted: msg_… delivery = steer
-+3338ms session.inbox.enqueued         seq=1
-+3403ms session.execution.started      seq=2
-+3404ms session.inbox.delivered        seq=4
-+3636ms session.step.started           seq=5
-+3637ms session.tool.called            seq=9
-+3795ms session.tool.success           seq=11
-+3796ms session.step.ended             seq=12
-+3796ms session.usage.updated          live
-+3889ms session.step.started           seq=13
-+3889ms session.text.delta             live
-+3889ms session.step.ended             seq=18
+    <pre><code class="language-text" data-file="실행 결과 (시각은 환경에 따라 다르다)">server: http://127.0.0.1:4096 (+2648ms)
++ 3463ms message.part.updated   text
++ 3464ms session.status         busy
++ 7149ms session.status         busy
++ 7225ms message.part.updated   step-start
++ 7226ms message.part.updated   tool glob pending
++ 7226ms message.part.updated   tool glob running
++ 7311ms message.part.updated   tool glob completed
++ 7311ms message.part.updated   step-finish
++ 7311ms session.status         busy
++ 7323ms session.status         busy
+reply: assistant finish = stop tokens = {"total":120,"input":100,"output":20,"reasoning":0,"cache":{"write":0,"read":0}}
++ 7422ms message.part.updated   step-start
++ 7422ms message.part.updated   text
++ 7422ms message.part.updated   text
++ 7422ms message.part.updated   step-finish
++ 7423ms session.status         busy
++ 7423ms session.status         idle
++ 7423ms session.idle
 USER      이 디렉터리에 무엇이 있나요?
 TOOL      glob completed
-          finish = tool-calls tokens = {"input":100,"output":20,…}
+          step-finish reason = tool-calls
 ASSISTANT 작업 디렉터리에는 README.md 가 있습니다.
-          finish = stop tokens = {"input":100,"output":20,…}
-IDLE      succeeded</code></pre>
+          step-finish reason = stop</code></pre>
     <h4>과제</h4>
     <ol>
-      <li>출력의 이벤트를 스텝 1과 스텝 2로 묶어 표시하세요. 각 스텝의 시작·끝 이벤트는 무엇입니까?</li>
-      <li><code>seq</code>가 있는 이벤트와 <code>live</code>인 이벤트를 나누고, 그 구분의 이유를 모듈 04의 용어로 설명하세요.</li>
-      <li>스크립트를 바꿔 도구를 <strong>두 번</strong> 호출한 뒤 답하게 하세요(<code>glob</code> → <code>read</code>). 어시스턴트 메시지는 몇 개가 됩니까?</li>
-      <li>존재하지 않는 도구 이름을 호출하게 하고, 이벤트와 메시지에 무엇이 기록되는지 보세요. 루프는 죽습니까?</li>
-      <li><code>wait</code> 대신 이벤트만으로 턴의 끝을 감지하도록 바꿔 보세요. 어떤 이벤트를 써야 합니까?</li>
+      <li>출력의 이벤트를 스텝 1과 스텝 2로 묶어 표시하세요. 각 스텝의 시작·끝을 알리는 것은 무엇입니까?</li>
+      <li>첫 줄의 <code>message.part.updated text</code>는 누구의 파트입니까? (힌트: <code>event.properties.part.messageID</code>와 이력의 메시지 ID를 대조)</li>
+      <li><code>reply:</code> 줄이 마지막 이벤트들보다 먼저 찍힌 이유를 6절의 표로 설명하세요.</li>
+      <li>스크립트를 바꿔 도구를 <strong>두 번</strong> 호출한 뒤 답하게 하세요(<code>glob</code> → <code>read</code>). assistant 메시지는 몇 개가 됩니까?</li>
+      <li>존재하지 않는 도구 이름을 호출하게 하고, 이벤트와 이력에 무엇이 기록되는지 보세요. 루프는 죽습니까? (<code>tool ids</code>에 있던 <code>invalid</code>를 떠올려 보세요)</li>
+      <li><code>prompt</code>를 <code>promptAsync</code>로 바꾸고, <code>session.idle</code> 이벤트로 턴의 끝을 기다리도록 고치세요.</li>
     </ol>
     <ul class="checklist">
       <li><input type="checkbox" id="l61a"><label for="l61a">타임라인을 스텝 단위로 설명할 수 있다.</label></li>
-      <li><input type="checkbox" id="l61b"><label for="l61b">과제 3·4를 실행해 결과를 기록했다.</label></li>
-      <li><input type="checkbox" id="l61c"><label for="l61c">“턴 종료”를 나타내는 이벤트를 찾아 과제 5를 구현했다.</label></li>
+      <li><input type="checkbox" id="l61b"><label for="l61b">과제 4·5를 실행해 결과를 기록했다.</label></li>
+      <li><input type="checkbox" id="l61c"><label for="l61c"><code>promptAsync</code> + <code>session.idle</code>로 과제 6을 구현했다.</label></li>
     </ul>
-    <details><summary>과제 5 힌트</summary><div class="inner"><p>관찰한 바로는 턴이 끝날 때 <code>session.execution.succeeded</code>(또는 <code>failed</code> · <code>interrupted</code>)가 발행됩니다. <code>event.data.sessionID</code>가 내 세션인지 확인하고 Promise를 resolve하세요. 구독 루프는 프롬프트 호출 전에 시작되어 있어야 합니다.</p></div></details>
+    <details><summary>과제 6 힌트</summary><div class="inner"><p><code>promptAsync</code>는 접수만 하고 204를 돌려줍니다. 완료 대기는 Promise로 만드세요: <code>watch</code>의 핸들러에서 <code>event.type === "session.idle" &amp;&amp; event.properties.sessionID === session.id</code>일 때 resolve합니다. 이 Promise는 <strong>프롬프트를 보내기 전에</strong> 만들어 두어야 합니다. 완료 후 결과는 <code>session.messages</code>로 읽습니다.</p></div></details>
   </div>
 </section>
 
 <section class="lab" id="lab-6-2">
   <header><span class="kind">LAB 6-2 · 구현</span><h3>Human-in-the-loop 권한 승인 루프</h3></header>
   <div class="body">
-    <p>세 개의 권한 결과를 한 번에 봅니다: 규칙으로 바로 허용되는 호출, <code>ask</code>에 걸려 애플리케이션이 응답하는 호출, 사유와 함께 거절되어 모델에게 되돌아가는 호출.</p>
+    <p>세 가지 권한 경로를 한 번에 봅니다: 규칙으로 바로 허용되는 호출, <code>ask</code>에 걸려 애플리케이션이 응답하는 호출, 사유와 함께 거절되어 모델에게 되돌아가는 호출.</p>
     <pre><code class="language-ts" data-file="labs/m6/permission.ts" data-verified>// Lab 6-2: Human-in-the-loop — ask 규칙에 걸린 도구 호출을 애플리케이션이 승인/거절한다
-import { OpenCode } from "@opencode/sdk"
-import { runTurn, watch, workspace } from "../lib/host.js"
+import { startHost, unwrap, watch } from "../lib/host.js"
 import { scriptedConfig, startScriptedModel } from "../lib/scripted-model.js"
 
+// 모델: git status → rm -rf build → 답변 순서로 행동한다.
+let toolResults = 0
 const model = await startScriptedModel((request) =&gt; {
-  const results = request.messages.filter((message) =&gt; message.role === "tool").length
-  if (results === 0) return { tool: "shell", input: { command: "git status" } }
-  if (results === 1) return { tool: "shell", input: { command: "rm -rf build" } }
+  const last = request.messages.at(-1)
+  if (last?.role !== "tool") return { tool: "bash", input: { command: "git status", description: "작업 트리 상태 확인" } }
+  toolResults++
+  if (toolResults === 1) return { tool: "bash", input: { command: "rm -rf build", description: "build 디렉터리 삭제" } }
   return { text: "두 명령을 시도했습니다." }
 })
 
-// 마지막으로 일치한 규칙이 이긴다: 넓은 규칙을 먼저, 예외를 나중에 둔다.
-const permissions = [
-  { action: "shell", resource: "*", effect: "ask" },
-  { action: "shell", resource: "git status *", effect: "allow" },
-]
-const opencode = await OpenCode.create({ config: { content: scriptedConfig(model.baseURL, { permissions }) } })
+// 권한: 셸은 기본적으로 묻되(ask), git status 는 바로 허용한다. 마지막에 일치한 규칙이 이긴다.
+const host = await startHost(
+  scriptedConfig(model.baseURL, {
+    permission: { bash: { "*": "ask", "git status*": "allow" } },
+  }),
+)
 
-// 승인 정책: 여기서는 코드로 흉내 낸 "사람". rm 으로 시작하면 거절한다.
-const watcher = watch(opencode, async (event) =&gt; {
+// 승인자: 사람 대신 코드가 정책을 적용한다. 삭제 명령은 사유와 함께 거절, 나머지는 이번 한 번만 허용.
+const watcher = await watch(host.client, async (event) =&gt; {
   if (event.type !== "permission.asked") return
-  const { id, sessionID, action, resources } = event.data
-  const dangerous = resources.some((resource) =&gt; resource.startsWith("rm "))
-  console.log(`[ask] ${action}: ${resources.join(" | ")} → ${dangerous ? "reject" : "once"}`)
-  await opencode.permission.reply({
-    sessionID,
-    requestID: id,
-    decision: dangerous ? "reject" : "once",
-    ...(dangerous ? { message: "삭제 명령은 허용되지 않습니다. 다른 방법을 제안하세요." } : {}),
-  })
+  const request = event.properties
+  const command = request.patterns.join(" ")
+  const reject = request.permission === "bash" &amp;&amp; command.startsWith("rm ")
+  console.log(`[ask] ${request.permission}: ${command} → ${reject ? "reject" : "once"} (always 후보: ${request.always.join(", ")})`)
+  unwrap(
+    await host.client.permission.reply({
+      requestID: request.id,
+      reply: reject ? "reject" : "once",
+      message: reject ? "삭제 명령은 허용되지 않습니다. 다른 방법을 제안하세요." : undefined,
+    }),
+  )
 })
 
 try {
-  const session = await opencode.sessions.create({ location: { directory: workspace }, title: "hitl" })
-  console.log("answer:", await runTurn(opencode, session.id, "상태를 확인하고 build 를 정리해줘"))
-  const page = await opencode.message.list({ sessionID: session.id, order: "asc", type: "assistant" })
-  for (const message of page.data) {
-    if (message.type !== "assistant") continue
-    for (const part of message.content) {
+  const session = unwrap(await host.client.session.create({ title: "permission" }))
+  const reply = unwrap(
+    await host.client.session.prompt({ sessionID: session.id, parts: [{ type: "text", text: "상태를 확인하고 build 를 지워줘" }] }),
+  )
+  for (const part of reply.parts) if (part.type === "text") console.log("answer:", part.text)
+
+  const messages = unwrap(await host.client.session.messages({ sessionID: session.id }))
+  for (const message of messages) {
+    for (const part of message.parts) {
       if (part.type !== "tool") continue
-      const detail = part.state.status === "error" ? JSON.stringify(part.state).slice(0, 160) : ""
-      console.log("tool:", JSON.stringify(part.state.input), "→", part.state.status, detail)
+      const outcome = part.state.status === "error" ? `error: ${part.state.error}` : part.state.status
+      console.log(`tool: ${JSON.stringify(part.state.input.command)} → ${outcome}`)
     }
   }
 } finally {
   await watcher.close()
+  host.close()
   model.close()
 }</code></pre>
-    <pre><code class="language-text" data-file="실행 결과">[ask] shell: rm -rf build → reject
+    <pre><code class="language-text" data-file="실행 결과">[ask] bash: rm -rf build → reject (always 후보: rm *)
 answer: 두 명령을 시도했습니다.
-tool: {"command":"git status"} → completed
-tool: {"command":"rm -rf build"} → error {"status":"error",…"error":{"type":"permission.rejected","message":"삭제 명령은 허용되지 않습니다. 다른 방법을 제안하세요."}}</code></pre>
+tool: "git status" → completed
+tool: "rm -rf build" → error: The user rejected permission to use this specific tool call with the following feedback: 삭제 명령은 허용되지 않습니다. 다른 방법을 제안하세요.</code></pre>
     <h4>과제</h4>
     <ol>
-      <li><code>git status</code>에 대해서는 왜 <code>[ask]</code>가 출력되지 않았습니까? 규칙 순서를 바꾸면 어떻게 됩니까?</li>
-      <li>거절했는데도 턴이 실패로 끝나지 않고 답이 나온 이유를 설명하세요. <code>message</code>를 빼고 거절하면 결과가 어떻게 달라지는지 실험하세요.</li>
-      <li>승인 정책을 <code>readline</code>으로 터미널에서 실제 사람에게 묻도록 바꾸세요.</li>
-      <li><code>decision: "always"</code>로 응답한 뒤 같은 명령을 다시 호출하게 하세요. 두 번째에도 묻습니까?</li>
-      <li>이벤트 핸들러를 제거하고 실행하세요. 무슨 일이 일어납니까? <code>Promise.race</code>와 타임아웃, <code>sessions.interrupt</code>로 안전하게 빠져나오도록 고치세요.</li>
+      <li><code>git status</code>에 대해서는 왜 <code>[ask]</code>가 출력되지 않았습니까? 설정의 두 규칙 순서를 바꾸면 어떻게 됩니까?</li>
+      <li>거절했는데도 턴이 실패로 끝나지 않고 답이 나온 이유를 설명하세요. <code>message</code>를 빼고 거절하면 모델에게 돌아가는 문장이 어떻게 달라지는지 <code>model.requests</code>의 마지막 요청에서 확인하세요.</li>
+      <li>승인 정책을 <code>node:readline</code>으로 터미널에서 실제 사람에게 묻도록 바꾸세요.</li>
+      <li><code>reply: "always"</code>로 응답한 뒤 같은 종류의 명령을 다시 호출하게 하세요. 두 번째에도 묻습니까? <code>always 후보</code>에 찍힌 패턴과 연결해 설명하세요.</li>
+      <li>이벤트 핸들러를 제거하고 실행하세요. 무슨 일이 일어납니까? <code>Promise.race</code>와 타임아웃, <code>session.abort</code>로 안전하게 빠져나오도록 고치세요.</li>
     </ol>
     <ul class="checklist">
       <li><input type="checkbox" id="l62a"><label for="l62a">allow · ask→once · ask→reject 세 경로를 모두 확인했다.</label></li>
-      <li><input type="checkbox" id="l62b"><label for="l62b">거절 사유가 모델에게 전달되는 경로(도구 오류 → 다음 스텝의 입력)를 메시지 목록에서 확인했다.</label></li>
+      <li><input type="checkbox" id="l62b"><label for="l62b">거절 사유가 모델에게 전달되는 경로(도구 오류 → 다음 스텝의 입력)를 확인했다.</label></li>
       <li><input type="checkbox" id="l62c"><label for="l62c">응답자가 없을 때 멈추는 현상을 재현하고 타임아웃으로 방어했다.</label></li>
     </ul>
   </div>
 </section>
 
 <section class="lab" id="lab-6-3">
-  <header><span class="kind">LAB 6-3 · 구현</span><h3>플러그인으로 커스텀 도구와 훅 추가</h3></header>
+  <header><span class="kind">LAB 6-3 · 구현</span><h3>커스텀 도구와 플러그인 훅</h3></header>
   <div class="body">
-    <p>변환으로 도구를 등록하고, 훅으로 그 실행을 관찰합니다. 스크립트 모델이 받은 도구 목록에 새 도구가 실제로 들어갔는지도 확인합니다.</p>
-    <pre><code class="language-ts" data-file="labs/m6/plugin-tool.ts" data-verified>// Lab 6-3: 플러그인으로 하네스 확장 — 커스텀 도구(transform) + 실행 가로채기(hook)
-import { Plugin } from "@opencode/plugin"
-import { OpenCode } from "@opencode/sdk"
-import { runTurn, workspace } from "../lib/host.js"
-import { scriptedConfig, startScriptedModel } from "../lib/scripted-model.js"
+    <p>파일 두 개로 서버를 확장합니다. 커스텀 도구가 모델의 도구 목록에 실제로 들어가는지, 플러그인 훅이 그 실행의 앞뒤에서 불리는지를 확인합니다. 전용 작업 디렉터리 <code>labs/workspace-m6</code>를 씁니다.</p>
+    <pre><code class="language-bash" data-file="터미널 (labs/ 디렉터리)">mkdir -p workspace-m6/.opencode/tools workspace-m6/.opencode/plugins</code></pre>
+    <pre><code class="language-ts" data-file="labs/workspace-m6/.opencode/tools/word_count.ts" data-verified>// 커스텀 도구: 파일 이름(word_count)이 도구 이름이 된다. 서버 프로세스 안에서 실행된다.
+import { tool } from "@opencode-ai/plugin"
+
+export default tool({
+  description: "Count the words in a piece of text. Returns the count as a number.",
+  args: {
+    text: tool.schema.string().describe("Text to count words in"),
+  },
+  async execute(args, context) {
+    const count = args.text.trim().split(/\s+/).filter(Boolean).length
+    context.metadata({ title: `counted ${count} words` }) // UI 에 보일 진행 정보
+    return String(count) // 모델에게 돌아가는 관찰(observation)
+  },
+})</code></pre>
+    <pre><code class="language-ts" data-file="labs/workspace-m6/.opencode/plugins/audit.ts" data-verified>// 플러그인: 모든 도구 실행의 앞뒤에 끼어들어 감사 로그(JSON Lines)를 남긴다.
+import { appendFile } from "node:fs/promises"
+import { join } from "node:path"
+import type { Plugin } from "@opencode-ai/plugin"
+
+export const AuditPlugin: Plugin = async ({ directory }) =&gt; {
+  const file = join(directory, ".opencode", "audit.jsonl")
+  const record = (entry: Record&lt;string, unknown&gt;) =&gt; appendFile(file, JSON.stringify({ at: Date.now(), ...entry }) + "\n")
+
+  return {
+    // 실행 직전: output.args 를 바꾸면 실제 실행 인자가 바뀌고, 여기서 예외를 던지면 실행이 막힌다.
+    "tool.execute.before": async (input, output) =&gt; {
+      await record({ hook: "before", tool: input.tool, sessionID: input.sessionID, args: output.args })
+    },
+    // 실행 직후: output.output 을 바꾸면 모델이 보게 될 결과가 바뀐다.
+    "tool.execute.after": async (input, output) =&gt; {
+      await record({ hook: "after", tool: input.tool, output: output.output.slice(0, 80) })
+    },
+  }
+}</code></pre>
+    <pre><code class="language-ts" data-file="labs/m6/plugin-tool.ts" data-verified>// Lab 6-3: 확장 — 커스텀 도구(.opencode/tools)와 플러그인 훅(.opencode/plugins)은 서버 프로세스 안에서 실행된다
+import { readFile, rm } from "node:fs/promises"
+import { fileURLToPath } from "node:url"
+import { startHost, unwrap } from "../lib/host.js"
+import { scriptedConfig, startScriptedModel, textOf } from "../lib/scripted-model.js"
+
+// 이 작업 디렉터리의 .opencode/ 에 도구와 플러그인 파일이 들어 있다. 서버가 시작할 때 읽어 들인다.
+const workspace = fileURLToPath(new URL("../workspace-m6", import.meta.url))
+const auditFile = `${workspace}/.opencode/audit.jsonl`
+await rm(auditFile, { force: true })
 
 const model = await startScriptedModel((request) =&gt; {
   const last = request.messages.at(-1)
-  if (last?.role === "tool") return { text: `단어 수는 ${String(last.content)} 개입니다.` }
+  if (last?.role === "tool") return { text: `단어 수는 ${textOf(last)} 개입니다.` }
   return { tool: "word_count", input: { text: "agents are loops with tools" } }
 })
+const host = await startHost(scriptedConfig(model.baseURL), workspace)
 
-const courseTools = Plugin.define({
-  id: "course.tools",
-  async setup(ctx) {
-    // transform: 도메인 상태(도구 레지스트리)를 선언적으로 편집한다.
-    await ctx.tool.transform((editor) =&gt; {
-      editor.add({
-        name: "word_count",
-        description: "Count the words in a text",
-        input: {
-          type: "object",
-          properties: { text: { type: "string" } },
-          required: ["text"],
-          additionalProperties: false,
-        },
-        options: { codemode: false }, // 모델이 직접 호출하는 도구로 노출
-        execute: async (input) =&gt; {
-          const { text } = input as { text: string }
-          return { content: String(text.trim().split(/\s+/).length) }
-        },
-      })
-    })
-    // hook: 진행 중인 동작(도구 실행)을 가로챈다.
-    await ctx.tool.hook("execute.before", (event) =&gt; console.log("[hook] before:", event.tool, JSON.stringify(event.input)))
-    await ctx.tool.hook("execute.after", (event) =&gt; console.log("[hook] after :", event.tool, event.status))
-  },
-})
-
-const opencode = await OpenCode.create({ config: { content: scriptedConfig(model.baseURL) }, plugins: [courseTools] })
 try {
-  const session = await opencode.sessions.create({ location: { directory: workspace }, title: "plugin-tool" })
-  console.log("answer:", await runTurn(opencode, session.id, "이 문장의 단어 수를 세어줘"))
-  const tools = model.requests[0]?.tools?.map((tool) =&gt; tool.function.name) ?? []
-  console.log("model saw word_count:", tools.includes("word_count"))
+  // 서버에 등록된 도구 ID: 내장 도구 뒤에 파일 이름에서 온 word_count 가 보인다.
+  const ids = unwrap(await host.client.tool.ids())
+  console.log("tool ids:", ids.join(", "))
+
+  const session = unwrap(await host.client.session.create({ title: "plugin-tool" }))
+  const reply = unwrap(
+    await host.client.session.prompt({ sessionID: session.id, parts: [{ type: "text", text: "이 문장의 단어 수를 세어줘" }] }),
+  )
+  for (const part of reply.parts) if (part.type === "text") console.log("answer:", part.text)
+
+  // 모델이 받은 도구 목록에 커스텀 도구가 실제로 들어갔는지 확인한다.
+  const seen = model.requests.some((request) =&gt; request.tools?.some((tool) =&gt; tool.function.name === "word_count"))
+  console.log("model saw word_count:", seen)
+
+  // 플러그인 훅이 남긴 감사 로그 (서버 프로세스가 쓴 파일을 클라이언트 프로세스가 읽는다)
+  for (const line of (await readFile(auditFile, "utf8")).trim().split("\n")) {
+    const entry = JSON.parse(line) as { hook: string; tool: string; args?: unknown; output?: string }
+    console.log(`[audit] ${entry.hook.padEnd(6)} ${entry.tool} ${JSON.stringify(entry.args ?? entry.output)}`)
+  }
 } finally {
-  await opencode.close()
+  host.close()
   model.close()
 }</code></pre>
-    <pre><code class="language-text" data-file="실행 결과">[hook] before: word_count {"text":"agents are loops with tools"}
-[hook] after : word_count completed
+    <pre><code class="language-text" data-file="실행 결과">tool ids: invalid, question, bash, read, glob, grep, edit, write, task, webfetch, todowrite, websearch, skill, apply_patch, word_count
 answer: 단어 수는 5 개입니다.
-model saw word_count: true</code></pre>
+model saw word_count: true
+[audit] before word_count {"text":"agents are loops with tools"}
+[audit] after  word_count "5"</code></pre>
+    <div class="callout warn">
+      <span class="label">주의 · 첫 실행은 오래 걸릴 수 있다</span>
+      <p>처음 실행하면 서버가 <code>workspace-m6/.opencode/</code>에 <code>package.json</code>과 <code>node_modules</code>를 만들고 <code>@opencode-ai/plugin</code>을 설치합니다. 검증 환경에서는 3분 넘게 걸렸고 그동안 스크립트는 출력 없이 기다렸습니다. 중간에 끊지 말고 기다리세요. 두 번째부터는 수 초 안에 끝납니다.</p>
+    </div>
     <h4>과제</h4>
     <ol>
-      <li><code>options: { codemode: false }</code>를 지우고 실행하세요. 도구 결과와 모델이 받은 도구 목록이 어떻게 달라집니까?</li>
-      <li>실행기에서 예외를 던지게 하고, <code>execute.after</code> 훅의 <code>event.status</code>와 모델에게 돌아간 내용을 확인하세요.</li>
-      <li><code>execute.before</code> 훅으로 <strong>감사 로그</strong>를 만드세요: 세션 ID, 도구 이름, 입력, 시각을 JSON Lines 파일로 남깁니다.</li>
-      <li><code>ctx.agent.transform</code>으로 <code>word_count</code>만 쓸 수 있는 <code>counter</code> 에이전트를 추가하세요(권한: <code>* * deny</code> 다음에 필요한 action만 allow). 도구의 권한 action 이름은 무엇입니까?</li>
-      <li>(도전) <code>ctx.session.hook("context", …)</code>로 모든 모델 요청의 시스템 지침 끝에 한 줄을 추가하고, 스크립트 모델의 <code>requests</code>에서 확인하세요.</li>
+      <li><code>word_count.ts</code>의 실행기에서 예외를 던지게 하고, 도구 파트의 <code>state</code>와 모델에게 돌아간 내용을 확인하세요.</li>
+      <li><code>audit.ts</code>의 <code>tool.execute.before</code>에서 <code>output.args.text</code>를 대문자로 바꿔 보세요. 실제로 실행된 인자는 무엇입니까? 이것이 위험할 수 있는 이유는?</li>
+      <li><code>tool.execute.before</code>에서 <code>input.tool === "bash"</code>이고 명령에 <code>rm -rf</code>가 있으면 예외를 던지는 <strong>가드</strong>를 추가하세요. 같은 일을 권한 규칙으로 하는 것과 비교해 장단점을 적으세요.</li>
+      <li>설정에 <code>"permission": { "word_count": "ask" }</code>를 추가하고 실행하세요. 권한 요청이 옵니까? 그다음 <code>word_count.ts</code>의 실행기에서 <code>context.ask({ permission: "word_count", patterns: ["*"], always: ["*"], metadata: {} })</code>를 부르게 하고, 실습 6-2의 승인 핸들러를 붙여 다시 실행하세요. 두 결과의 차이를 8절의 관찰로 설명하세요.</li>
+      <li>(도전) 플러그인에 <code>"experimental.chat.system.transform"</code> 훅을 추가해 시스템 프롬프트 끝에 한 줄을 넣고, <code>model.requests</code>에서 확인하세요.</li>
     </ol>
     <ul class="checklist">
-      <li><input type="checkbox" id="l63a"><label for="l63a">변환과 훅이 각각 언제 실행되는지 로그로 확인했다.</label></li>
-      <li><input type="checkbox" id="l63b"><label for="l63b">Code Mode 도구와 직접 호출 도구의 차이를 실행 결과로 설명할 수 있다.</label></li>
-      <li><input type="checkbox" id="l63c"><label for="l63c">감사 로그 훅을 구현했다.</label></li>
+      <li><input type="checkbox" id="l63a"><label for="l63a">커스텀 도구가 서버의 도구 목록과 모델 요청 양쪽에 나타나는 것을 확인했다.</label></li>
+      <li><input type="checkbox" id="l63b"><label for="l63b">훅의 <code>input</code>(읽기)과 <code>output</code>(쓰기)의 역할을 실험으로 설명할 수 있다.</label></li>
+      <li><input type="checkbox" id="l63c"><label for="l63c">가드 훅을 구현하고 권한 규칙과 비교했다.</label></li>
     </ul>
   </div>
 </section>

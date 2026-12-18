@@ -263,7 +263,7 @@ interface ToolContext {
     <tr><td><strong>외부 도구</strong> MCP</td><td>사용 가능한 능력</td><td>연결 시</td><td>외부 서비스 연동</td></tr>
   </tbody>
 </table></div>
-<p>변환과 훅의 구분이 중요합니다. 변환은 “<strong>무엇이 존재하는가</strong>”를 바꾸는 순수하고 반복 가능한 편집이고, 훅은 “<strong>지금 일어나는 일</strong>”에 끼어드는 부수 효과 지점입니다. 모듈 05에서 OpenCode가 이 둘을 어떻게 분리했는지 봅니다.</p>
+<p>변환과 훅의 구분이 중요합니다. 변환은 “<strong>무엇이 존재하는가</strong>”를 바꾸는 순수하고 반복 가능한 편집이고, 훅은 “<strong>지금 일어나는 일</strong>”에 끼어드는 부수 효과 지점입니다. 모듈 05에서 OpenCode가 이 둘을 각각 무엇으로 구현했는지(설정 파일과 <code>config</code> 훅, 그리고 실행 시점의 훅들) 봅니다.</p>
 
 <h2 id="client-server">9. 클라이언트-서버 분리</h2>
 <p>루프를 UI 프로세스 안에서 돌릴 수도 있습니다. 그런데도 성숙한 하네스가 런타임을 서버로 분리하는 이유:</p>
