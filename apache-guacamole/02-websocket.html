@@ -24,6 +24,7 @@
       <li><a href="06-keepalive.html"><span class="nav-number">06</span>Keep-alive와 타임아웃</a></li>
       <li><a href="07-close.html"><span class="nav-number">07</span>종료와 자원 정리</a></li>
       <li><a href="08-http-fallback.html"><span class="nav-number">08</span>HTTP 폴백</a></li>
+      <li><a href="09-directory.html"><span class="nav-number">09</span>Directory와 사용자 컨텍스트</a></li>
     </ul>
   </nav>
   <main id="main">
@@ -103,6 +104,7 @@ Sec-WebSocket-Protocol: guacamole
 
 <section>
   <h2 id="connectable">세션 복원에서 연결 객체 선택까지</h2>
+  <p>유형별 객체 저장소와 JDBC 권한 검사는 <a href="09-directory.html">09 단원 · Directory와 사용자 컨텍스트</a>에서 자세히 살펴봅니다.</p>
   <ol>
     <li><strong>쿼리의 타입과 브라우저 기능 확인.</strong> <code>TunnelRequestService.createTunnel()</code>은 먼저 <code>getAuthenticationToken()</code>, <code>getIdentifier()</code>, <code>getType()</code>, <code>getAuthenticationProviderIdentifier()</code>를 호출합니다. <code>TunnelRequest</code>가 필수 값과 타입을 검사합니다. <code>getClientInformation(request)</code>은 크기·DPI·MIME 목록·시간대를 <code>GuacamoleClientInformation</code>으로 옮깁니다.</li>
     <li><strong>웹앱 세션과 제공자 범위 찾기.</strong> <code>AuthenticationService.getGuacamoleSession(authToken)</code>은 <code>TokenSessionMap.get()</code>에서 세션을 불러옵니다. 세션이 없으면 <code>GuacamoleUnauthorizedException</code>이 발생합니다. 세션이 있으면 <code>session.getUserContext(authProviderIdentifier)</code>가 제공자 식별자가 일치하는 <code>DecoratedUserContext</code>를 돌려줍니다. 조회 범위가 정해지면 인증된 사용자 이름도 <code>info</code>에 설정합니다.</li>
