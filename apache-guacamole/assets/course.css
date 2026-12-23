@@ -165,3 +165,111 @@ figure > .steps { margin: 0 }
     display: block; margin: 0 4px 6px; color: var(--muted); font-size: .78rem;
   }
 }
+
+.simulation {
+  --sim-active: var(--blue);
+  --sim-passive: #aab6cd;
+}
+@media (prefers-color-scheme: dark) {
+  .simulation { --sim-passive: #51637f }
+}
+.sim-intro, .sim-pan-hint { color: var(--muted); font-size: .9rem }
+.sim-controls {
+  display: flex; align-items: end; flex-wrap: wrap; gap: 10px 16px;
+  margin: 16px 0 12px;
+}
+.sim-field {
+  display: flex; flex-direction: column; gap: 3px; max-width: 100%;
+  font-size: .78rem; color: var(--muted); font-weight: 700;
+}
+.sim-actions { display: flex; gap: 5px; flex-wrap: wrap }
+.sim-controls button, .sim-controls select, .sim-step-button {
+  color: var(--ink); background: var(--paper); border: 1px solid var(--line);
+  border-radius: 8px; min-height: 40px; line-height: 1.4;
+  font-family: inherit; font-size: .85rem; font-weight: 600;
+}
+.sim-controls button { padding: 7px 9px; cursor: pointer }
+.sim-controls select { padding: 7px 9px; max-width: 100% }
+.sim-controls button:hover:not([aria-disabled="true"]), .sim-step-button:hover { border-color: var(--blue); color: var(--blue) }
+.sim-controls button[data-sim="play"] { color: var(--blue); border-color: var(--blue); background: var(--blue-bg) }
+.sim-controls button[aria-disabled="true"] { opacity: .48; cursor: default }
+.sim-figure { margin-top: 12px; padding: 10px; overflow: hidden }
+.sim-figure figcaption { padding: 0 4px 4px; margin-top: 8px }
+.sim-pan-hint { margin: 2px 4px 7px }
+.sim-viewport { overflow-x: auto; border: 1px solid var(--line); border-radius: 9px; background: var(--bg) }
+.sim-board {
+  min-width: calc(var(--lanes) * 156px); position: relative; display: grid;
+  grid-template-columns: repeat(var(--lanes), minmax(0, 1fr)); padding: 4px;
+}
+.sim-wires {
+  width: 100%; height: 100%; position: absolute; inset: 0; z-index: 1; pointer-events: none;
+}
+.sim-lane { min-width: 0; padding: 7px 10px 12px }
+.sim-lane + .sim-lane { border-left: 1px dashed var(--line) }
+.sim-lane-title {
+  margin: 0 0 8px; font-size: .78rem; min-height: 37px; display: grid;
+  align-content: center; text-align: center; padding: 4px; border-radius: 6px;
+  background: var(--blue-bg); color: var(--blue);
+}
+.sim-lane:nth-of-type(2) .sim-lane-title { background: var(--amber-bg); color: var(--amber) }
+.sim-lane:nth-of-type(3) .sim-lane-title { background: var(--violet-bg); color: var(--violet) }
+.sim-lane:nth-of-type(n+4) .sim-lane-title { background: var(--green-bg); color: var(--green) }
+.sim-nodes { list-style: none; margin: 0; padding: 0; display: grid; gap: 17px }
+.sim-node {
+  position: relative; z-index: 2; display: grid; align-content: center; min-height: 92px;
+  margin: 0; border: 1px solid var(--line); border-radius: 8px; background: var(--paper);
+  padding: 20px 8px 8px; text-align: center; font-size: .8rem; line-height: 1.32;
+}
+.sim-node[data-active] {
+  border-color: var(--sim-active); outline: 2px solid var(--sim-active); outline-offset: -1px;
+  background: var(--blue-bg);
+}
+.sim-node-detail { font: .71rem/1.35 var(--mono); color: var(--muted); margin-top: 4px }
+.sim-node-role {
+  position: absolute; top: 4px; right: 5px; border-radius: 4px;
+  padding: 0 4px; color: var(--blue); background: var(--paper); font-size: .65rem; font-weight: 700;
+}
+.sim-current {
+  border-left: 3px solid var(--sim-active); border-radius: 6px; background: var(--blue-bg);
+  padding: 10px 12px; margin: 12px 0;
+}
+.sim-current .sim-count { background: var(--paper) }
+.sim-current .sim-route { margin-bottom: 0 }
+.sim-explanation { background: var(--paper); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px }
+.sim-step-title { margin: 0 0 9px; display: flex; align-items: baseline; gap: 8px }
+.sim-count {
+  font: 700 .75rem/1.5 var(--mono); color: var(--blue); background: var(--blue-bg);
+  border-radius: 5px; padding: 2px 5px; white-space: nowrap;
+}
+.sim-route { display: flex; flex-wrap: wrap; gap: 4px 8px; padding: 0; margin: 0 0 12px; list-style: none; font-size: .77rem }
+.sim-route li { margin: 0; font-weight: 700; color: var(--blue) }
+.sim-route li + li::before { content: "→"; margin-right: 8px; color: var(--muted) }
+.sim-exchange {
+  display: grid; gap: 6px 16px; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  margin: 10px 0; padding: 8px 10px; background: var(--subtle); border-radius: 7px;
+}
+.sim-exchange dt { color: var(--muted); font-size: .72rem; font-weight: 700 }
+.sim-exchange dd { margin: 0; font-size: .86rem }
+.sim-exchange code { padding: 0 }
+.sim-explanation a { font-size: .83rem }
+.sim-picker ol {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(142px, 1fr));
+  gap: 6px; list-style: none; margin: 10px 0 0; padding: 0;
+}
+.sim-picker li { margin: 0 }
+.sim-step-button {
+  display: flex; width: 100%; height: 100%; justify-content: flex-start;
+  align-items: baseline; gap: 6px; cursor: pointer; text-align: left; padding: 7px;
+}
+.sim-step-button[aria-current="step"] { background: var(--blue-bg); color: var(--blue); border-color: var(--blue) }
+.sim-step-number { flex: 0 0 2ch; color: var(--muted); font: .73rem var(--mono) }
+@media (max-width: 650px) {
+  .sim-controls { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px }
+  .sim-actions { grid-column: 1 / -1; grid-row: 2 }
+  .sim-speed { grid-column: 2; grid-row: 1 }
+  .sim-lane { padding-inline: 8px }
+  .sim-exchange { grid-template-columns: 1fr }
+}
+@media print {
+  .simulation { display: none }
+}

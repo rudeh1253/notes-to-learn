@@ -33,6 +33,7 @@
     <details class="page-toc" open>
       <summary>이 단계에서 다루는 내용</summary>
       <ul>
+        <li data-simulation-link hidden><a href="#simulation">구조도와 단계별 시뮬레이션</a></li>
         <li><a href="#fallback-decision">ChainedTunnel이 전송 방식을 고르는 순간</a></li>
         <li><a href="#http-session">HTTP 요청 세 종류와 터널 맵</a></li>
         <li><a href="#http-streaming">겹치는 읽기 요청과 쓰기 큐</a></li>
@@ -40,6 +41,7 @@
       </ul>
     </details>
 
+    <section id="simulation" class="simulation" data-simulator aria-labelledby="simulation-title" hidden></section>
 
 <section>
   <h2 id="fallback-decision">ChainedTunnel이 전송 방식을 고르는 순간</h2>
@@ -108,5 +110,7 @@
     <div class="pagination" role="navigation" aria-label="과정 탐색"><a rel="prev" href="07-close.html">← 종료와 자원 정리</a></div>
   </main>
 </div>
+<script src="assets/simulations/08-http-fallback.js" defer></script>
+<script src="assets/simulator.js" defer></script>
 </body>
 </html>

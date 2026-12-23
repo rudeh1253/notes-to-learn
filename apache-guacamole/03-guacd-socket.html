@@ -33,6 +33,7 @@
     <details class="page-toc" open>
       <summary>이 단계에서 다루는 내용</summary>
       <ul>
+        <li data-simulation-link hidden><a href="#simulation">구조도와 단계별 시뮬레이션</a></li>
         <li><a href="#socket-objects">두 설정 객체와 하나의 소켓</a></li>
         <li><a href="#tcp-wire">JVM과 guacd 사이에서 오가는 것</a></li>
         <li><a href="#accept-loop">guacd의 리스너와 연결 스레드</a></li>
@@ -40,6 +41,7 @@
       </ul>
     </details>
 
+    <section id="simulation" class="simulation" data-simulator aria-labelledby="simulation-title" hidden></section>
 
 <section>
   <h2 id="socket-objects">두 설정 객체와 하나의 소켓</h2>
@@ -119,5 +121,7 @@
     <div class="pagination" role="navigation" aria-label="과정 탐색"><a rel="prev" href="02-websocket.html">← WebSocket 수락과 권한</a><a rel="next" href="04-handshake.html">핸드셰이크와 원격 연결 →</a></div>
   </main>
 </div>
+<script src="assets/simulations/03-guacd-socket.js" defer></script>
+<script src="assets/simulator.js" defer></script>
 </body>
 </html>

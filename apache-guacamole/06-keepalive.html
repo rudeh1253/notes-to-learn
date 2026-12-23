@@ -33,6 +33,7 @@
     <details class="page-toc" open>
       <summary>이 단계에서 다루는 내용</summary>
       <ul>
+        <li data-simulation-link hidden><a href="#simulation">구조도와 단계별 시뮬레이션</a></li>
         <li><a href="#keepalive-map">네 가지 메시지가 닿는 범위</a></li>
         <li><a href="#websocket-ping">브라우저 ↔ 웹앱 · WebSocket 터널 ping</a></li>
         <li><a href="#guacamole-nop">브라우저 ↔ guacd · 양방향 nop</a></li>
@@ -41,6 +42,7 @@
       </ul>
     </details>
 
+    <section id="simulation" class="simulation" data-simulator aria-labelledby="simulation-title" hidden></section>
 
 <section>
 <h2 id="keepalive-map">네 가지 메시지가 닿는 범위</h2>
@@ -128,5 +130,7 @@
     <div class="pagination" role="navigation" aria-label="과정 탐색"><a rel="prev" href="05-relay.html">← 화면과 입력 전달</a><a rel="next" href="07-close.html">종료와 자원 정리 →</a></div>
   </main>
 </div>
+<script src="assets/simulations/06-keepalive.js" defer></script>
+<script src="assets/simulator.js" defer></script>
 </body>
 </html>

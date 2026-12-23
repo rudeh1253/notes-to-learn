@@ -33,6 +33,7 @@
     <details class="page-toc" open>
       <summary>이 단계에서 다루는 내용</summary>
       <ul>
+        <li data-simulation-link hidden><a href="#simulation">구조도와 단계별 시뮬레이션</a></li>
         <li><a href="#close-flow">어느 쪽이 종료를 시작하는가</a></li>
         <li><a href="#browser-close">브라우저와 Tomcat의 종료 콜백</a></li>
         <li><a href="#java-close">Java 터널과 세션의 소유 관계</a></li>
@@ -41,6 +42,7 @@
       </ul>
     </details>
 
+    <section id="simulation" class="simulation" data-simulator aria-labelledby="simulation-title" hidden></section>
 
 <section>
   <h2 id="close-flow">어느 쪽이 종료를 시작하는가</h2>
@@ -116,5 +118,7 @@
     <div class="pagination" role="navigation" aria-label="과정 탐색"><a rel="prev" href="06-keepalive.html">← Keep-alive와 타임아웃</a><a rel="next" href="08-http-fallback.html">HTTP 폴백 →</a></div>
   </main>
 </div>
+<script src="assets/simulations/07-close.js" defer></script>
+<script src="assets/simulator.js" defer></script>
 </body>
 </html>

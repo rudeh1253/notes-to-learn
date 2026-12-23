@@ -33,6 +33,7 @@
     <details class="page-toc" open>
       <summary>이 단계에서 다루는 내용</summary>
       <ul>
+        <li data-simulation-link hidden><a href="#simulation">구조도와 단계별 시뮬레이션</a></li>
         <li><a href="#login-flow">로그인 요청에서 세션까지</a></li>
         <li><a href="#session-scope">토큰과 세션이 저장되는 위치</a></li>
         <li><a href="#connect-string">연결 객체에서 WebSocket 쿼리까지</a></li>
@@ -40,6 +41,7 @@
       </ul>
     </details>
 
+    <section id="simulation" class="simulation" data-simulator aria-labelledby="simulation-title" hidden></section>
 
 <section>
   <h2 id="login-flow">로그인 요청에서 세션까지</h2>
@@ -128,5 +130,7 @@
     <div class="pagination" role="navigation" aria-label="과정 탐색"><a rel="prev" href="index.html">← 과정 개요</a><a rel="next" href="02-websocket.html">WebSocket 수락과 권한 →</a></div>
   </main>
 </div>
+<script src="assets/simulations/01-login.js" defer></script>
+<script src="assets/simulator.js" defer></script>
 </body>
 </html>

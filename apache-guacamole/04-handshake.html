@@ -33,6 +33,7 @@
     <details class="page-toc" open>
       <summary>이 단계에서 다루는 내용</summary>
       <ul>
+        <li data-simulation-link hidden><a href="#simulation">구조도와 단계별 시뮬레이션</a></li>
         <li><a href="#handshake-sequence">한 TCP 연결에서 오가는 협상</a></li>
         <li><a href="#route-and-fork">부모가 프로세스를 고르는 방식</a></li>
         <li><a href="#connect-arguments">args의 이름과 connect의 값이 대응하는 방식</a></li>
@@ -41,6 +42,7 @@
       </ul>
     </details>
 
+    <section id="simulation" class="simulation" data-simulator aria-labelledby="simulation-title" hidden></section>
 
 <section>
   <h2 id="handshake-sequence">한 TCP 연결에서 오가는 협상</h2>
@@ -146,5 +148,7 @@ guacd → Java   ready(guacd 연결 ID)</code></pre>
     <div class="pagination" role="navigation" aria-label="과정 탐색"><a rel="prev" href="03-guacd-socket.html">← guacd TCP 소켓</a><a rel="next" href="05-relay.html">화면과 입력 전달 →</a></div>
   </main>
 </div>
+<script src="assets/simulations/04-handshake.js" defer></script>
+<script src="assets/simulator.js" defer></script>
 </body>
 </html>

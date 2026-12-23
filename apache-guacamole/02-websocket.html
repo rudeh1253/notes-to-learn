@@ -33,6 +33,7 @@
     <details class="page-toc" open>
       <summary>이 단계에서 다루는 내용</summary>
       <ul>
+        <li data-simulation-link hidden><a href="#simulation">구조도와 단계별 시뮬레이션</a></li>
         <li><a href="#upgrade-sequence">WebSocket 요청이 네트워크를 지나는 순서</a></li>
         <li><a href="#endpoint">엔드포인트 등록과 요청 객체 인계</a></li>
         <li><a href="#connectable">세션 복원에서 연결 객체 선택까지</a></li>
@@ -40,6 +41,7 @@
       </ul>
     </details>
 
+    <section id="simulation" class="simulation" data-simulator aria-labelledby="simulation-title" hidden></section>
 
 <section>
   <h2 id="upgrade-sequence">WebSocket 요청이 네트워크를 지나는 순서</h2>
@@ -145,5 +147,7 @@ Sec-WebSocket-Protocol: guacamole
     <div class="pagination" role="navigation" aria-label="과정 탐색"><a rel="prev" href="01-login.html">← 로그인과 요청 구성</a><a rel="next" href="03-guacd-socket.html">guacd TCP 소켓 →</a></div>
   </main>
 </div>
+<script src="assets/simulations/02-websocket.js" defer></script>
+<script src="assets/simulator.js" defer></script>
 </body>
 </html>
