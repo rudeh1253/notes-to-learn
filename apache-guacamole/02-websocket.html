@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>WebSocket 수락과 Directory 조회 · Apache Guacamole</title>
 <link rel="stylesheet" href="assets/course.css">
+<link rel="stylesheet" href="assets/websocket-sequence.css">
 </head>
 <body>
 <a class="skip" href="#main">본문으로 건너뛰기</a>
@@ -37,6 +38,7 @@
         <li data-simulation-link hidden><a href="#simulation">구조도와 단계별 시뮬레이션</a></li>
         <li><a href="#upgrade-sequence">WebSocket 요청이 네트워크를 지나는 순서</a></li>
         <li><a href="#endpoint">엔드포인트 등록과 요청 객체 인계</a></li>
+        <li><a href="#websocket-open-sequence">onOpen() 이후의 시퀀스 다이어그램</a></li>
         <li><a href="#connectable">터널 요청에서 사용자와 접속 대상 읽기</a></li>
         <li><a href="#context-scope">세션과 데이터 소스가 조회 범위를 정한다</a></li>
         <li><a href="#directory-contract">Directory가 제공하는 계약</a></li>
@@ -108,6 +110,353 @@ Sec-WebSocket-Protocol: guacamole
     <figcaption>WebSocket 전용 입력 객체를 공통 <code>TunnelRequest</code>로 변환하므로 HTTP 터널에서도 같은 Java 서비스를 사용할 수 있습니다.</figcaption>
   </figure>
   <p class="source"><a href="https://github.com/apache/guacamole-client/blob/1.6.0/guacamole/src/main/java/org/apache/guacamole/tunnel/TunnelModule.java#L38-L62">WebSocket 모듈 선택</a> · <a href="https://github.com/apache/guacamole-client/blob/1.6.0/guacamole/src/main/java/org/apache/guacamole/tunnel/TunnelModule.java#L88-L107">터널 서비스 바인딩</a> · <a href="https://github.com/apache/guacamole-client/blob/1.6.0/guacamole/src/main/java/org/apache/guacamole/tunnel/websocket/WebSocketTunnelModule.java#L66-L95">JSR-356 엔드포인트 등록</a> · <a href="https://github.com/apache/guacamole-client/blob/1.6.0/guacamole/src/main/java/org/apache/guacamole/tunnel/websocket/RestrictedGuacamoleWebSocketTunnelEndpoint.java#L58-L115">구성 콜백과 하위 createTunnel()</a> · <a href="https://github.com/apache/guacamole-client/blob/1.6.0/guacamole/src/main/java/org/apache/guacamole/tunnel/websocket/WebSocketTunnelRequest.java#L43-L63">요청 래퍼</a> · <a href="https://github.com/apache/guacamole-client/blob/1.6.0/guacamole-common/src/main/java/org/apache/guacamole/websocket/GuacamoleWebSocketTunnelEndpoint.java#L187-L242">상위 onOpen()과 처리기 준비</a></p>
+</section>
+
+<section>
+  <h2 id="websocket-open-sequence">onOpen() 이후의 시퀀스 다이어그램</h2>
+  <p><code>RestrictedGuacamoleWebSocketTunnelEndpoint</code>는 <code>onOpen()</code>을 상속하고 <code>createTunnel()</code>만 오버라이드합니다. 다이어그램의 Endpoint 열은 이 인스턴스 하나를 뜻합니다. 시작 시점에 Tomcat의 WebSocket 세션은 열려 있고, Guacamole 터널은 이제 생성됩니다.</p>
+  <p class="ws-sequence-jumps"><a href="#open-create-tunnel">터널 생성</a> <a href="#open-first-uuid">첫 UUID</a> <a href="#open-relay-sequence">양방향 전달</a> <a href="#open-close-branches">종료 분기</a></p>
+  <p class="ws-sequence-key">위에서 아래로 읽습니다. 파란 실선은 호출, 보라 점선은 반환, 초록 실선은 네트워크 전송입니다.</p>
+
+  <h3 id="open-create-tunnel">A. WebSocket 콜백에서 Java 터널을 얻기까지</h3>
+  <figure class="diagram ws-sequence">
+    <p class="ws-sequence-pan">표를 가로로 이동해 나머지 참여자를 볼 수 있습니다.</p>
+    <div class="ws-sequence-scroll" role="region" tabindex="0" aria-labelledby="open-create-tunnel">
+      <div class="ws-sequence-board" style="--actors: 6">
+        <ul class="ws-sequence-actors" aria-label="시퀀스 참여자">
+          <li><strong>Tomcat Session</strong><small>JSR-356 콜백 · 송신 핸들</small></li>
+          <li><strong>Endpoint</strong><small>Restricted 인스턴스 한 개</small></li>
+          <li><strong>EndpointConfig</strong><small>userProperties</small></li>
+          <li><strong>TunnelRequest<wbr>Service</strong><small>접속 요청 · 터널 등록</small></li>
+          <li><strong>세션·접속 객체</strong><small>UserContext · Directory · Connection</small></li>
+          <li><strong>guacd</strong><small>별도 TCP · Guacamole 협상</small></li>
+        </ul>
+        <ol class="ws-sequence-lifelines">
+          <li class="ws-sequence-step">
+            <div class="ws-sequence-message ws-sequence-right" style="--lane: 1; --span: 2">
+              <span class="ws-sequence-route"><span class="ws-sequence-number" aria-hidden="true">01</span>Tomcat Session → Endpoint</span>
+              <code>onOpen(session, config)</code>
+              <small>WebSocket 업그레이드 뒤 Tomcat이 Restricted 인스턴스의 상속된 메서드를 호출합니다.</small>
+            </div>
+          </li>
+          <li class="ws-sequence-step">
+            <div class="ws-sequence-message ws-sequence-left" style="--lane: 1; --span: 2">
+              <span class="ws-sequence-route"><span class="ws-sequence-number" aria-hidden="true">02</span>Endpoint → Tomcat Session</span>
+              <code>session.getBasicRemote()</code>
+              <small>반환된 <code>RemoteEndpoint.Basic</code>을 엔드포인트의 <code>remote</code> 필드에 저장합니다.</small>
+            </div>
+          </li>
+          <li class="ws-sequence-step">
+            <div class="ws-sequence-message ws-sequence-local" style="--lane: 2; --span: 1">
+              <span class="ws-sequence-route"><span class="ws-sequence-number" aria-hidden="true">03</span>Endpoint · 내부 처리</span>
+              <code>createTunnel(<wbr>session, config)</code>
+              <small>같은 인스턴스에서 하위 클래스의 오버라이드 실행</small>
+            </div>
+          </li>
+          <li class="ws-sequence-step">
+            <div class="ws-sequence-message ws-sequence-right" style="--lane: 2; --span: 2">
+              <span class="ws-sequence-route"><span class="ws-sequence-number" aria-hidden="true">04</span>Endpoint → EndpointConfig</span>
+              <code>config.getUserProperties()</code>
+              <small><code>modifyHandshake()</code>에서 보관한 <code>WebSocketTunnelRequest</code>와 <code>TunnelRequestService</code>를 읽습니다.</small>
+            </div>
+          </li>
+          <li class="ws-sequence-step">
+            <div class="ws-sequence-message ws-sequence-right" style="--lane: 2; --span: 3">
+              <span class="ws-sequence-route"><span class="ws-sequence-number" aria-hidden="true">05</span>Endpoint → TunnelRequestService</span>
+              <code>tunnelRequestService.createTunnel(tunnelRequest)</code>
+              <small>토큰, 데이터 소스, 대상 유형·ID, 브라우저 정보를 파싱합니다.</small>
+            </div>
+          </li>
+          <li class="ws-sequence-step">
+            <div class="ws-sequence-message ws-sequence-right" style="--lane: 4; --span: 2">
+              <span class="ws-sequence-route"><span class="ws-sequence-number" aria-hidden="true">06</span>TunnelRequestService → 세션·접속 객체</span>
+              <code>getGuacamoleSession(token) → getUserContext(dataSource)</code>
+              <small>기존 로그인 세션을 찾고 해당 사용자와 제공자의 조회 범위를 선택합니다.</small>
+            </div>
+          </li>
+          <li class="ws-sequence-step">
+            <div class="ws-sequence-message ws-sequence-right" style="--lane: 4; --span: 2">
+              <span class="ws-sequence-route"><span class="ws-sequence-number" aria-hidden="true">07</span>TunnelRequestService → 세션·접속 객체</span>
+              <code>type.getConnectable(context, id) → Directory.get(id)</code>
+              <small>예를 들어 <code>c</code>이면 저장 연결을 조회합니다. 결과가 비면 이 지점에서 예외가 발생합니다.</small>
+            </div>
+          </li>
+          <li class="ws-sequence-step">
+            <div class="ws-sequence-message ws-sequence-right" style="--lane: 4; --span: 2">
+              <span class="ws-sequence-route"><span class="ws-sequence-number" aria-hidden="true">08</span>TunnelRequestService → 세션·접속 객체</span>
+              <code>connectable.connect(info, tokens)</code>
+              <small>JDBC 저장 연결은 <code>ConnectionService.connect()</code>에서 <code>READ</code> 권한을 확인합니다.</small>
+            </div>
+          </li>
+          <li class="ws-sequence-step">
+            <div class="ws-sequence-message ws-sequence-right ws-sequence-wire" style="--lane: 5; --span: 2">
+              <span class="ws-sequence-route"><span class="ws-sequence-number" aria-hidden="true">09</span>세션·접속 객체 → guacd</span>
+              <code>TCP 연결 → select(protocol 또는 connectionId)</code>
+              <small>웹앱에서 guacd 소켓을 열고 접속할 프로토콜 또는 기존 연결 ID를 보냅니다.</small>
+            </div>
+          </li>
+          <li class="ws-sequence-step">
+            <div class="ws-sequence-message ws-sequence-left ws-sequence-wire" style="--lane: 5; --span: 2">
+              <span class="ws-sequence-route"><span class="ws-sequence-number" aria-hidden="true">10</span>guacd → 세션·접속 객체</span>
+              <code>args(파라미터 이름 목록)</code>
+              <small>guacd가 요청하는 접속 파라미터의 이름과 순서를 알려 줍니다.</small>
+            </div>
+          </li>
+          <li class="ws-sequence-step">
+            <div class="ws-sequence-message ws-sequence-right ws-sequence-wire" style="--lane: 5; --span: 2">
+              <span class="ws-sequence-route"><span class="ws-sequence-number" aria-hidden="true">11</span>세션·접속 객체 → guacd</span>
+              <code>클라이언트 기능 정보 → connect(파라미터 값)</code>
+              <small>웹앱이 해상도·미디어 정보와 <code>args</code> 순서에 맞춘 접속 값을 전송합니다.</small>
+            </div>
+          </li>
+          <li class="ws-sequence-step">
+            <div class="ws-sequence-message ws-sequence-left ws-sequence-wire" style="--lane: 5; --span: 2">
+              <span class="ws-sequence-route"><span class="ws-sequence-number" aria-hidden="true">12</span>guacd → 세션·접속 객체</span>
+              <code>ready(connectionId)</code>
+              <small><code>ConfiguredGuacamoleSocket</code>이 읽고 guacd 연결 ID를 저장합니다.</small>
+            </div>
+          </li>
+          <li class="ws-sequence-step">
+            <div class="ws-sequence-message ws-sequence-left ws-sequence-return" style="--lane: 4; --span: 2">
+              <span class="ws-sequence-route"><span class="ws-sequence-number" aria-hidden="true">13</span>세션·접속 객체 → TunnelRequestService</span>
+              <code>return connected tunnel</code>
+              <small><code>connect()</code>가 연결과 협상을 마친 Java 터널을 반환합니다.</small>
+            </div>
+          </li>
+          <li class="ws-sequence-step">
+            <div class="ws-sequence-message ws-sequence-right" style="--lane: 4; --span: 2">
+              <span class="ws-sequence-route"><span class="ws-sequence-number" aria-hidden="true">14</span>TunnelRequestService → 세션·접속 객체</span>
+              <code>fireTunnelConnectEvent() → session.addTunnel(UserTunnel)</code>
+              <small>연결 이벤트를 전달한 뒤 원래 터널을 <code>UserTunnel</code>로 감싸 세션에 등록합니다.</small>
+            </div>
+          </li>
+          <li class="ws-sequence-step">
+            <div class="ws-sequence-message ws-sequence-left ws-sequence-return" style="--lane: 2; --span: 3">
+              <span class="ws-sequence-route"><span class="ws-sequence-number" aria-hidden="true">15</span>TunnelRequestService → Endpoint</span>
+              <code>return UserTunnel → this.tunnel</code>
+              <small>오버라이드 반환을 통해 같은 엔드포인트의 <code>tunnel</code> 필드에 저장합니다.</small>
+            </div>
+          </li>
+        </ol>
+      </div>
+    </div>
+    <figcaption>A의 동작은 <code>onOpen()</code> 안의 동기 호출입니다. <code>ready</code>는 Java가 소비하는 guacd의 응답입니다. JDBC 저장 연결을 예로 들었으며, <code>Directory.get()</code> 안의 조회는 <a href="#lookup-flow">대상 조회 절</a>에서 이어서 봅니다.</figcaption>
+  </figure>
+  <p class="source"><a href="https://github.com/apache/guacamole-client/blob/1.6.0/guacamole-common/src/main/java/org/apache/guacamole/websocket/GuacamoleWebSocketTunnelEndpoint.java#L190-L223">상위 엔드포인트의 onOpen()</a> · <a href="https://github.com/apache/guacamole-client/blob/1.6.0/guacamole/src/main/java/org/apache/guacamole/tunnel/websocket/RestrictedGuacamoleWebSocketTunnelEndpoint.java#L79-L114">하위 클래스 오버라이드와 요청 보존</a> · <a href="https://github.com/apache/guacamole-client/blob/1.6.0/guacamole/src/main/java/org/apache/guacamole/tunnel/TunnelRequestService.java#L204-L219">Directory 결과와 connect()</a> · <a href="https://github.com/apache/guacamole-client/blob/1.6.0/guacamole/src/main/java/org/apache/guacamole/tunnel/TunnelRequestService.java#L330-L359">세션 선택, 이벤트, 터널 반환</a> · <a href="https://github.com/apache/guacamole-client/blob/1.6.0/guacamole/src/main/java/org/apache/guacamole/tunnel/TunnelRequestService.java#L258-L314">UserTunnel 생성과 세션 등록</a> · <a href="https://github.com/apache/guacamole-client/blob/1.6.0/guacamole-common/src/main/java/org/apache/guacamole/protocol/ConfiguredGuacamoleSocket.java#L261-L316">guacd 협상 응답 처리</a></p>
+
+  <h3 id="open-first-uuid">B. 핸들러 등록과 브라우저의 OPEN 전환</h3>
+  <p>성공 경로에서 <code>onOpen()</code>은 텍스트 핸들러를 등록하고 읽기 스레드를 시작합니다. 이 시점부터 Tomcat의 수신 콜백과 읽기 스레드가 각각 실행됩니다. 브라우저의 <code>socket.onopen</code>은 타이머를 설정하며, 일반적인 접속에서는 UUID 명령을 처리하는 순간에 <code>Guacamole.Tunnel.State.OPEN</code>으로 바뀝니다. 브라우저의 <code>onopen</code>과 서버의 <code>onOpen()</code>은 각각 자기 런타임에서 실행됩니다.</p>
+  <figure class="diagram ws-sequence">
+    <p class="ws-sequence-pan">표를 가로로 이동해 나머지 참여자를 볼 수 있습니다.</p>
+    <div class="ws-sequence-scroll" role="region" tabindex="0" aria-labelledby="open-first-uuid">
+      <div class="ws-sequence-board" style="--actors: 5">
+        <ul class="ws-sequence-actors" aria-label="시퀀스 참여자">
+          <li><strong>브라우저</strong><small>Guacamole.WebSocketTunnel</small></li>
+          <li><strong>Tomcat Session</strong><small>MessageHandler · Basic remote</small></li>
+          <li><strong>Endpoint</strong><small>onOpen() · sendInstruction()</small></li>
+          <li><strong>readThread</strong><small>독립 Java 읽기 스레드</small></li>
+          <li><strong>UserTunnel</strong><small>GuacamoleTunnel 래퍼</small></li>
+        </ul>
+        <ol class="ws-sequence-lifelines">
+          <li class="ws-sequence-step">
+            <div class="ws-sequence-message ws-sequence-left" style="--lane: 2; --span: 2">
+              <span class="ws-sequence-route"><span class="ws-sequence-number" aria-hidden="true">01</span>Endpoint → Tomcat Session</span>
+              <code>session.addMessageHandler(Whole&lt;String&gt;)</code>
+              <small>이후 수신된 텍스트 메시지를 엔드포인트의 <code>onMessage(message)</code>로 넘길 콜백을 등록합니다.</small>
+            </div>
+          </li>
+          <li class="ws-sequence-step">
+            <div class="ws-sequence-message ws-sequence-right" style="--lane: 3; --span: 2">
+              <span class="ws-sequence-route"><span class="ws-sequence-number" aria-hidden="true">02</span>Endpoint → readThread</span>
+              <code>new Thread(...).start()</code>
+              <small><code>onOpen()</code> 호출 스레드에서 Java의 guacd 읽기 스레드를 시작합니다.</small>
+            </div>
+          </li>
+          <li class="ws-sequence-step">
+            <div class="ws-sequence-message ws-sequence-right" style="--lane: 4; --span: 2">
+              <span class="ws-sequence-route"><span class="ws-sequence-number" aria-hidden="true">03</span>readThread → UserTunnel</span>
+              <code>tunnel.acquireReader()</code>
+              <small>읽기 접근권과 <code>GuacamoleReader</code>를 가져옵니다.</small>
+            </div>
+          </li>
+          <li class="ws-sequence-step">
+            <div class="ws-sequence-message ws-sequence-right" style="--lane: 4; --span: 2">
+              <span class="ws-sequence-route"><span class="ws-sequence-number" aria-hidden="true">04</span>readThread → UserTunnel</span>
+              <code>tunnel.getUUID()</code>
+              <small>브라우저에 연결할 Java 터널 UUID를 읽습니다.</small>
+            </div>
+          </li>
+          <li class="ws-sequence-step">
+            <div class="ws-sequence-message ws-sequence-left" style="--lane: 3; --span: 2">
+              <span class="ws-sequence-route"><span class="ws-sequence-number" aria-hidden="true">05</span>readThread → Endpoint</span>
+              <code>sendInstruction(빈 opcode, tunnel UUID)</code>
+              <small>guacd 읽기 루프에 진입하기 전에 UUID 명령을 전송합니다.</small>
+            </div>
+          </li>
+          <li class="ws-sequence-step">
+            <div class="ws-sequence-message ws-sequence-left" style="--lane: 2; --span: 2">
+              <span class="ws-sequence-route"><span class="ws-sequence-number" aria-hidden="true">06</span>Endpoint → Tomcat Session</span>
+              <code>synchronized (remote) → remote.sendText(...)</code>
+              <small>일반 출력 전송과 ping 응답이 같은 송신 객체에 동시에 쓰지 않도록 보호합니다.</small>
+            </div>
+          </li>
+          <li class="ws-sequence-step">
+            <div class="ws-sequence-message ws-sequence-left ws-sequence-wire" style="--lane: 1; --span: 2">
+              <span class="ws-sequence-route"><span class="ws-sequence-number" aria-hidden="true">07</span>Tomcat Session → 브라우저</span>
+              <code>0.,36.&lt;tunnel UUID&gt;;</code>
+              <small>WebSocket 텍스트로 전송합니다. <code>36</code>은 표준 UUID 문자열의 길이입니다.</small>
+            </div>
+          </li>
+          <li class="ws-sequence-step">
+            <div class="ws-sequence-message ws-sequence-local" style="--lane: 1; --span: 1">
+              <span class="ws-sequence-route"><span class="ws-sequence-number" aria-hidden="true">08</span>브라우저 · 내부 처리</span>
+              <code>onmessage → parser.receive() → setUUID() → OPEN</code>
+              <small>타이머를 갱신하고, 첫 명령을 파싱해 터널 상태를 엽니다. 내부 명령은 Client에 전달하지 않습니다.</small>
+            </div>
+          </li>
+        </ol>
+      </div>
+    </div>
+    <figcaption>구간마다 성공 신호가 다릅니다. HTTP <code>101</code>은 WebSocket 전송 수락, guacd <code>ready</code>는 Java 측 협상 완료, Java 터널 UUID는 브라우저 터널의 초기 명령입니다. <code>Guacamole.Client</code>는 이후 첫 <code>sync</code>를 처리하며 <code>CONNECTED</code>가 됩니다.</figcaption>
+  </figure>
+  <p class="source"><a href="https://github.com/apache/guacamole-client/blob/1.6.0/guacamole-common/src/main/java/org/apache/guacamole/websocket/GuacamoleWebSocketTunnelEndpoint.java#L215-L241">메시지 핸들러, reader 획득과 UUID 전송</a> · <a href="https://github.com/apache/guacamole-client/blob/1.6.0/guacamole-common/src/main/java/org/apache/guacamole/websocket/GuacamoleWebSocketTunnelEndpoint.java#L142-L153">Basic remote의 송신 동기화</a> · <a href="https://github.com/apache/guacamole-client/blob/1.6.0/guacamole-common/src/main/java/org/apache/guacamole/websocket/GuacamoleWebSocketTunnelEndpoint.java#L289-L295">readThread.start()</a> · <a href="https://github.com/apache/guacamole-client/blob/1.6.0/guacamole-common-js/src/main/webapp/modules/Tunnel.js#L962-L1024">브라우저 onopen과 첫 명령 처리</a> · <a href="https://github.com/apache/guacamole-client/blob/1.6.0/guacamole-common-js/src/main/webapp/modules/Client.js#L1654-L1682">첫 sync와 Client 상태</a></p>
+
+  <h3 id="open-relay-sequence">C. 열린 터널에서 양방향으로 전달</h3>
+  <p>두 다이어그램은 같은 터널을 사용하는 두 방향입니다. 읽기 스레드가 guacd의 출력을 기다리는 동안 Tomcat은 브라우저 입력을 처리할 수 있습니다.</p>
+  <h4 id="open-output-sequence">guacd → 브라우저</h4>
+  <figure class="diagram ws-sequence">
+    <p class="ws-sequence-pan">표를 가로로 이동해 나머지 참여자를 볼 수 있습니다.</p>
+    <div class="ws-sequence-scroll" role="region" tabindex="0" aria-labelledby="open-output-sequence">
+      <div class="ws-sequence-board" style="--actors: 5">
+        <ul class="ws-sequence-actors" aria-label="시퀀스 참여자">
+          <li><strong>브라우저</strong><small>WebSocket · Parser</small></li>
+          <li><strong>Endpoint / Basic</strong><small>동기화된 sendText()</small></li>
+          <li><strong>readThread</strong><small>버퍼 · 읽기 루프</small></li>
+          <li><strong>GuacamoleReader</strong><small>터널의 스트림 읽기</small></li>
+          <li><strong>guacd</strong><small>TCP 출력</small></li>
+        </ul>
+        <ol class="ws-sequence-lifelines">
+          <li class="ws-sequence-step">
+            <div class="ws-sequence-message ws-sequence-right" style="--lane: 3; --span: 2">
+              <span class="ws-sequence-route"><span class="ws-sequence-number" aria-hidden="true">01</span>readThread → GuacamoleReader</span>
+              <code>reader.read()</code>
+              <small>UUID 전송을 끝낸 스레드가 다음 Guacamole 명령을 기다립니다.</small>
+            </div>
+          </li>
+          <li class="ws-sequence-step">
+            <div class="ws-sequence-message ws-sequence-left ws-sequence-wire" style="--lane: 4; --span: 2">
+              <span class="ws-sequence-route"><span class="ws-sequence-number" aria-hidden="true">02</span>guacd → GuacamoleReader</span>
+              <code>Guacamole 명령 스트림</code>
+              <small>화면·동기화 등의 명령을 이미 열린 TCP 소켓으로 받습니다.</small>
+            </div>
+          </li>
+          <li class="ws-sequence-step">
+            <div class="ws-sequence-message ws-sequence-left ws-sequence-return" style="--lane: 3; --span: 2">
+              <span class="ws-sequence-route"><span class="ws-sequence-number" aria-hidden="true">03</span>GuacamoleReader → readThread</span>
+              <code>readMessage → buffer.append(readMessage)</code>
+              <small>완성된 Guacamole 명령을 버퍼에 추가합니다.</small>
+            </div>
+          </li>
+          <li class="ws-sequence-step">
+            <div class="ws-sequence-message ws-sequence-left" style="--lane: 2; --span: 2">
+              <span class="ws-sequence-route"><span class="ws-sequence-number" aria-hidden="true">04</span>readThread → Endpoint / Basic</span>
+              <code>!reader.available() || buffer.length() &gt;= 8192</code>
+              <small>바로 읽을 데이터가 없거나 버퍼가 8192자에 도달하면 <code>sendInstruction()</code>을 호출하고 버퍼를 비웁니다.</small>
+            </div>
+          </li>
+          <li class="ws-sequence-step">
+            <div class="ws-sequence-message ws-sequence-left ws-sequence-wire" style="--lane: 1; --span: 2">
+              <span class="ws-sequence-route"><span class="ws-sequence-number" aria-hidden="true">05</span>Endpoint / Basic → 브라우저</span>
+              <code>sendInstruction(buffer.toString()) → remote.sendText(text)</code>
+              <small>WebSocket 텍스트 메시지로 묶은 명령을 전송합니다. 브라우저 파서가 명령을 나누어 <code>Client</code>에 전달합니다.</small>
+            </div>
+          </li>
+        </ol>
+      </div>
+    </div>
+    <figcaption>출력 루프는 계속 반복합니다. 명령 여러 개가 한 WebSocket 메시지에 묶일 수 있습니다.</figcaption>
+  </figure>
+  <h4 id="open-input-sequence">브라우저 → guacd 또는 웹앱 자체 응답</h4>
+  <figure class="diagram ws-sequence">
+    <p class="ws-sequence-pan">표를 가로로 이동해 나머지 참여자를 볼 수 있습니다.</p>
+    <div class="ws-sequence-scroll" role="region" tabindex="0" aria-labelledby="open-input-sequence">
+      <div class="ws-sequence-board" style="--actors: 5">
+        <ul class="ws-sequence-actors" aria-label="시퀀스 참여자">
+          <li><strong>브라우저</strong><small>WebSocket · 입력 또는 ping</small></li>
+          <li><strong>Tomcat Session</strong><small>MessageHandler.Whole&lt;String&gt;</small></li>
+          <li><strong>Endpoint</strong><small>onMessage() · 필터</small></li>
+          <li><strong>UserTunnel / writer</strong><small>쓰기 접근권 · 하위 writer</small></li>
+          <li><strong>guacd</strong><small>TCP 입력</small></li>
+        </ul>
+        <ol class="ws-sequence-lifelines">
+          <li class="ws-sequence-step">
+            <div class="ws-sequence-message ws-sequence-right ws-sequence-wire" style="--lane: 1; --span: 2">
+              <span class="ws-sequence-route"><span class="ws-sequence-number" aria-hidden="true">01</span>브라우저 → Tomcat Session</span>
+              <code>WebSocket text</code>
+              <small>키·마우스 등 일반 명령이나 브라우저 터널의 내부 ping 명령이 도착합니다.</small>
+            </div>
+          </li>
+          <li class="ws-sequence-step">
+            <div class="ws-sequence-message ws-sequence-right" style="--lane: 2; --span: 2">
+              <span class="ws-sequence-route"><span class="ws-sequence-number" aria-hidden="true">02</span>Tomcat Session → Endpoint</span>
+              <code>Whole&lt;String&gt;.onMessage(message) → endpoint.onMessage(message)</code>
+              <small>등록한 콜백이 완성된 WebSocket 텍스트 메시지를 엔드포인트에 넘깁니다.</small>
+            </div>
+          </li>
+          <li class="ws-sequence-step">
+            <div class="ws-sequence-message ws-sequence-right" style="--lane: 3; --span: 2">
+              <span class="ws-sequence-route"><span class="ws-sequence-number" aria-hidden="true">03</span>Endpoint → UserTunnel / writer</span>
+              <code>tunnel.acquireWriter()</code>
+              <small>쓰기 접근권을 얻고 하위 writer를 <code>FilteredGuacamoleWriter</code>로 감쌉니다.</small>
+            </div>
+          </li>
+          <li class="ws-sequence-step">
+            <div class="ws-sequence-message ws-sequence-local" style="--lane: 3; --span: 1">
+              <span class="ws-sequence-route"><span class="ws-sequence-number" aria-hidden="true">04</span>Endpoint · 내부 처리</span>
+              <code>writer.write(message.toCharArray())</code>
+              <small>파싱한 명령마다 필터 적용</small>
+            </div>
+          </li>
+          <li class="ws-sequence-step">
+            <div class="ws-sequence-message ws-sequence-right ws-sequence-wire" style="--lane: 4; --span: 2">
+              <span class="ws-sequence-route"><span class="ws-sequence-number" aria-hidden="true">05</span>UserTunnel / writer → guacd</span>
+              <code>일반 명령 → 하위 writer</code>
+              <small><code>key</code>, <code>mouse</code>, <code>nop</code> 등은 원래 Guacamole 명령으로 TCP를 통과합니다.</small>
+            </div>
+          </li>
+          <li class="ws-sequence-step">
+            <div class="ws-sequence-message ws-sequence-left ws-sequence-wire" style="--lane: 1; --span: 3">
+              <span class="ws-sequence-route"><span class="ws-sequence-number" aria-hidden="true">06</span>Endpoint → 브라우저</span>
+              <code>내부 ping → 같은 timestamp로 응답</code>
+              <small>이 분기에서는 <code>sendInstruction()</code>으로 웹앱이 직접 응답합니다. 필터가 <code>null</code>을 반환해 guacd로 쓰지 않습니다.</small>
+            </div>
+          </li>
+          <li class="ws-sequence-step">
+            <div class="ws-sequence-message ws-sequence-right" style="--lane: 3; --span: 2">
+              <span class="ws-sequence-route"><span class="ws-sequence-number" aria-hidden="true">07</span>Endpoint → UserTunnel / writer</span>
+              <code>tunnel.releaseWriter()</code>
+              <small>메시지 처리가 끝나면 쓰기 접근권을 반환합니다.</small>
+            </div>
+          </li>
+        </ol>
+      </div>
+    </div>
+    <figcaption>05와 06은 명령 유형에 따른 대체 경로입니다. 06에서 빈 opcode의 내부 명령은 전달을 중단하며, 그중 <code>ping</code>은 같은 타임스탬프로 회신합니다.</figcaption>
+  </figure>
+  <p class="source"><a href="https://github.com/apache/guacamole-client/blob/1.6.0/guacamole-common/src/main/java/org/apache/guacamole/websocket/GuacamoleWebSocketTunnelEndpoint.java#L243-L260">읽기·버퍼·전송 루프</a> · <a href="https://github.com/apache/guacamole-client/blob/1.6.0/guacamole-common/src/main/java/org/apache/guacamole/websocket/GuacamoleWebSocketTunnelEndpoint.java#L298-L355">onMessage()의 writer와 내부 ping 필터</a> · <a href="05-relay.html">05단원 · 양방향 전달</a> · <a href="06-keepalive.html">06단원 · ping과 nop</a></p>
+
+  <h3 id="open-close-branches">D. 어느 단계에서 종료되는지 확인</h3>
+  <div class="scroll" role="region" tabindex="0" aria-label="WebSocket 터널의 종료 분기">
+    <table class="matrix">
+      <thead><tr><th scope="col">상황</th><th scope="col">서버 호출 순서</th><th scope="col">브라우저에서 관찰할 것</th></tr></thead>
+      <tbody>
+        <tr><th scope="row">터널 생성 실패</th><td><code>createTunnel()</code>이 <code>null</code>이면 <code>RESOURCE_NOT_FOUND</code>, <code>GuacamoleException</code>이면 그 예외의 상태로 <code>closeConnection()</code>을 호출하고 반환합니다.</td><td>HTTP <code>101</code> 뒤 Close가 올 수 있습니다. 핸들러 등록과 읽기 스레드 시작에 도달하지 않습니다.</td></tr>
+        <tr><th scope="row">읽기 종료</th><td><code>reader.read()</code>가 <code>null</code>을 반환하거나 <code>GuacamoleConnectionClosedException</code>이 발생하면 <code>SUCCESS</code>로 닫습니다. 다른 Guacamole 예외는 해당 상태로, UUID나 출력의 WebSocket 송신에서 발생한 <code>IOException</code>은 <code>SERVER_ERROR</code>로 닫습니다.</td><td><code>CloseReason</code>은 WebSocket 종료 코드와 Guacamole 숫자 상태를 담습니다.</td></tr>
+        <tr><th scope="row">WebSocket 종료 콜백</th><td>Tomcat이 <code>onClose(session, reason)</code>을 호출하면, 터널이 있을 경우 <code>tunnel.close()</code>를 호출합니다. 연결 종료 이벤트, 로그인 세션에서의 터널 등록 해제, 하위 터널의 종료가 이어집니다.</td><td>브라우저의 <code>socket.onclose</code>는 종료 상태를 해석하고 터널 상태를 정리합니다.</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="source"><a href="https://github.com/apache/guacamole-client/blob/1.6.0/guacamole-common/src/main/java/org/apache/guacamole/websocket/GuacamoleWebSocketTunnelEndpoint.java#L100-L110">WebSocket CloseReason 생성</a> · <a href="https://github.com/apache/guacamole-client/blob/1.6.0/guacamole-common/src/main/java/org/apache/guacamole/websocket/GuacamoleWebSocketTunnelEndpoint.java#L197-L223">초기 실패 분기</a> · <a href="https://github.com/apache/guacamole-client/blob/1.6.0/guacamole-common/src/main/java/org/apache/guacamole/websocket/GuacamoleWebSocketTunnelEndpoint.java#L259-L288">읽기 종료와 예외 상태</a> · <a href="https://github.com/apache/guacamole-client/blob/1.6.0/guacamole-common/src/main/java/org/apache/guacamole/websocket/GuacamoleWebSocketTunnelEndpoint.java#L358-L369">onClose()와 터널 정리</a> · <a href="https://github.com/apache/guacamole-client/blob/1.6.0/guacamole/src/main/java/org/apache/guacamole/tunnel/TunnelRequestService.java#L272-L303">연결 종료 이벤트와 세션 등록 해제</a> · <a href="07-close.html">07단원 · 종료와 자원 정리</a></p>
 </section>
 
 <section>
