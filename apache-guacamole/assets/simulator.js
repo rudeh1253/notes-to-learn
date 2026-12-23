@@ -1,10 +1,8 @@
-(() => {
-  const section = document.querySelector("[data-simulator]");
-  const data = window.guacamoleSimulation;
-  if (!section || !data) return;
+document.querySelectorAll("[data-simulator]").forEach(section => {
+  const data = window[section.dataset.simulator || "guacamoleSimulation"];
+  if (!data) return;
 
   section.innerHTML = `
-    <h2 id="simulation-title">구조도와 단계별 시뮬레이션</h2>
     <p class="sim-intro">단계를 선택하면 관련 객체와 메시지의 이동 방향이 구조도에 표시됩니다.</p>
     <div class="sim-controls">
       <label class="sim-field">시나리오 <select data-sim="scenario"></select></label>
@@ -66,6 +64,10 @@
     if (content !== undefined) item.textContent = content;
     return item;
   }
+
+  const heading = element("h2", "", section.dataset.simulatorTitle || "구조도와 단계별 시뮬레이션");
+  heading.id = section.getAttribute("aria-labelledby");
+  section.prepend(heading);
 
   ui.board.style.setProperty("--lanes", data.columns.length);
   for (const column of data.columns) {
@@ -365,7 +367,8 @@
   });
 
   section.hidden = false;
-  document.querySelector("[data-simulation-link]").hidden = false;
+  const link = document.querySelector(`[data-simulation-link] a[href="#${section.id}"]`);
+  if (link) link.parentElement.hidden = false;
   setScenario(false);
   const resize = () => {
     ui.panHint.hidden = ui.viewport.scrollWidth <= ui.viewport.clientWidth + 1;
@@ -376,4 +379,4 @@
   window.addEventListener("resize", resize);
   theme.addEventListener("change", resize);
   motion.addEventListener("change", resize);
-})();
+});

@@ -1,4 +1,4 @@
-window.guacamoleSimulation = {
+window.guacamoleDirectorySimulation = {
   columns: [
     {
       title: "브라우저",

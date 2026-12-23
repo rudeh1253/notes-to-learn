@@ -17,14 +17,13 @@
     <ul>
       <li><a href="index.html" aria-current="page">과정 개요</a></li>
       <li><a href="01-login.html"><span class="nav-number">01</span>로그인과 요청 구성</a></li>
-      <li><a href="02-websocket.html"><span class="nav-number">02</span>WebSocket 수락과 권한</a></li>
+      <li><a href="02-websocket.html"><span class="nav-number">02</span>WebSocket 수락과 Directory 조회</a></li>
       <li><a href="03-guacd-socket.html"><span class="nav-number">03</span>guacd TCP 소켓</a></li>
       <li><a href="04-handshake.html"><span class="nav-number">04</span>핸드셰이크와 원격 연결</a></li>
       <li><a href="05-relay.html"><span class="nav-number">05</span>화면과 입력 전달</a></li>
       <li><a href="06-keepalive.html"><span class="nav-number">06</span>Keep-alive와 타임아웃</a></li>
       <li><a href="07-close.html"><span class="nav-number">07</span>종료와 자원 정리</a></li>
       <li><a href="08-http-fallback.html"><span class="nav-number">08</span>HTTP 폴백</a></li>
-      <li><a href="09-directory.html"><span class="nav-number">09</span>Directory와 사용자 컨텍스트</a></li>
     </ul>
   </nav>
   <main id="main">
@@ -56,14 +55,13 @@
   <p>각 단원에는 객체와 소켓의 관계를 그린 구조도가 있습니다. 단계 버튼이나 자동 재생으로 호출과 메시지가 전달되는 순서를 따라갈 수 있습니다.</p>
   <div class="lesson-grid">
     <a class="lesson-card" href="01-login.html"><span class="kicker">01</span><h3>로그인과 접속 요청 구성</h3><p>로그인 POST에서 토큰이 발급되고, 브라우저가 대상 ID와 화면 정보를 터널 요청에 넣는 과정입니다.</p></a>
-    <a class="lesson-card" href="02-websocket.html"><span class="kicker">02</span><h3>WebSocket 수락과 접속 권한</h3><p>프록시와 Tomcat이 업그레이드를 처리하고, <code>onOpen()</code>에서 접속 객체를 찾습니다.</p></a>
+    <a class="lesson-card" href="02-websocket.html"><span class="kicker">02</span><h3>WebSocket 수락과 Directory 조회</h3><p>프록시와 Tomcat이 업그레이드를 처리합니다. <code>onOpen()</code>에서 사용자 컨텍스트와 Directory를 거쳐 접속 객체를 찾습니다.</p></a>
     <a class="lesson-card" href="03-guacd-socket.html"><span class="kicker">03</span><h3>guacd TCP 소켓 열기</h3><p><code>Connectable.connect()</code>에서 실제 TCP 생성자로 들어가 guacd의 <code>accept()</code>까지 추적합니다.</p></a>
     <a class="lesson-card" href="04-handshake.html"><span class="kicker">04</span><h3>핸드셰이크와 원격 프로토콜 연결</h3><p><code>select → args → connect → ready</code>와 프로세스 분기, IPC, FreeRDP 연결을 따라갑니다.</p></a>
     <a class="lesson-card" href="05-relay.html"><span class="kicker">05</span><h3>화면과 입력의 양방향 전달</h3><p>키 입력과 RDP 화면 프레임을 예로 브라우저, Java, C 핸들러의 호출 관계를 봅니다.</p></a>
     <a class="lesson-card" href="06-keepalive.html"><span class="kicker">06</span><h3>Keep-alive와 타임아웃</h3><p>터널 <code>ping</code>, 양방향 <code>nop</code>, 프레임 <code>sync</code>의 경로와 시계를 구분합니다.</p></a>
     <a class="lesson-card" href="07-close.html"><span class="kicker">07</span><h3>종료와 자원 정리</h3><p>WebSocket이 닫힌 뒤 사용자 소켓이 정리되고, 마지막 사용자가 나가면 원격 접속이 닫힙니다.</p></a>
     <a class="lesson-card" href="08-http-fallback.html"><span class="kicker">08 · 대체 전송</span><h3>HTTP 폴백과 스트리밍 터널</h3><p>WebSocket 시도가 실패했을 때 여러 HTTP 요청이 기존 guacd 소켓을 공유하는 방법입니다.</p></a>
-    <a class="lesson-card" href="09-directory.html"><span class="kicker">09 · 보충 단원</span><h3>Directory와 사용자 컨텍스트</h3><p>데이터 소스와 객체 ID로 접속 설정을 찾고, JDBC에서 조회·접속·변경 권한을 확인하는 과정을 추적합니다.</p></a>
   </div>
 </section>
 
@@ -76,7 +74,7 @@
         <tbody>
           <tr><th scope="row"><a href="01-login.html">로그인</a></th><td colspan="2" class="message browser">POST /api/tokens →<br>← authToken</td><td></td><td></td></tr>
           <tr><th scope="row"><a href="02-websocket.html">업그레이드</a></th><td colspan="2" class="message browser">GET /websocket-tunnel?token=… →<br>← 101 Switching Protocols</td><td></td><td></td></tr>
-          <tr><th scope="row"><a href="02-websocket.html">권한 검사</a></th><td></td><td class="message java local">onOpen()<br>createTunnel()</td><td></td><td></td></tr>
+          <tr><th scope="row"><a href="02-websocket.html#connectable">대상 조회</a></th><td></td><td class="message java local">onOpen()<br>Directory.get(id)</td><td></td><td></td></tr>
           <tr><th scope="row"><a href="03-guacd-socket.html">TCP 연결</a></th><td></td><td colspan="2" class="message java right">Socket.connect() → accept()</td><td></td></tr>
           <tr><th scope="row"><a href="04-handshake.html">협상</a></th><td></td><td colspan="2" class="message java">select →<br>← args<br>기능 정보 + connect →<br>← ready</td><td></td></tr>
           <tr><th scope="row"><a href="05-relay.html">터널 UUID</a></th><td colspan="2" class="message browser left">← Java 터널 UUID</td><td></td><td></td></tr>
