@@ -1,0 +1,123 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>guacd TCP 소켓 열기 · Apache Guacamole</title>
+<link rel="stylesheet" href="assets/course.css">
+</head>
+<body>
+<a class="skip" href="#main">본문으로 건너뛰기</a>
+<header>
+  <div class="top"><a class="brand" href="index.html">Apache Guacamole</a><span class="version">소스 기준 1.6.0</span></div>
+</header>
+<div class="layout">
+  <nav aria-label="과정 목차">
+    <strong>학습 목차</strong>
+    <ul>
+      <li><a href="index.html">과정 개요</a></li>
+      <li><a href="01-login.html"><span class="nav-number">01</span>로그인과 요청 구성</a></li>
+      <li><a href="02-websocket.html"><span class="nav-number">02</span>WebSocket 수락과 권한</a></li>
+      <li><a href="03-guacd-socket.html" aria-current="page"><span class="nav-number">03</span>guacd TCP 소켓</a></li>
+      <li><a href="04-handshake.html"><span class="nav-number">04</span>핸드셰이크와 원격 연결</a></li>
+      <li><a href="05-relay.html"><span class="nav-number">05</span>화면과 입력 전달</a></li>
+      <li><a href="06-keepalive.html"><span class="nav-number">06</span>Keep-alive와 타임아웃</a></li>
+      <li><a href="07-close.html"><span class="nav-number">07</span>종료와 자원 정리</a></li>
+      <li><a href="08-http-fallback.html"><span class="nav-number">08</span>HTTP 폴백</a></li>
+    </ul>
+  </nav>
+  <main id="main">
+    <div class="kicker">접속 단계 03</div>
+    <h1>guacd TCP 소켓 열기</h1>
+    <p class="lead">웹앱이 사용자의 접속 대상과 권한을 확인하면 Tomcat의 Java 코드가 guacd를 향해 새 TCP 연결을 시작합니다. 어느 객체가 주소를 정하고, 어느 생성자가 실제로 소켓을 열며, guacd가 이 연결을 어느 스레드에 넘기는지 따라갑니다.</p>
+    <details class="page-toc" open>
+      <summary>이 단계에서 다루는 내용</summary>
+      <ul>
+        <li><a href="#socket-objects">두 설정 객체와 하나의 소켓</a></li>
+        <li><a href="#tcp-wire">JVM과 guacd 사이에서 오가는 것</a></li>
+        <li><a href="#accept-loop">guacd의 리스너와 연결 스레드</a></li>
+        <li><a href="#tcp-observation">배포 환경에서 확인할 경계</a></li>
+      </ul>
+    </details>
+
+
+<section>
+  <h2 id="socket-objects">두 설정 객체와 하나의 소켓</h2>
+  <p><code>TunnelRequestService.createConnectedTunnel()</code>이 얻은 <code>Connectable</code>의 실제 타입은 인증 확장에 따라 달라집니다. 일반 저장 연결을 예로 들면 단순 인증 구현의 <code>SimpleConnection</code>과 JDBC 확장의 <code>ModeledConnection</code>은 서로 다른 방법으로 설정을 구성하지만, 같은 <code>GuacamoleSocket</code> 인터페이스를 통해 guacd와 통신합니다.</p>
+  <div class="scroll" tabindex="0" role="region" aria-label="Java 연결 객체의 역할">
+    <table class="matrix">
+      <thead><tr><th scope="col">객체</th><th scope="col">담는 정보</th><th scope="col">사용 시점</th></tr></thead>
+      <tbody>
+        <tr><th scope="row"><code>GuacamoleProxyConfiguration</code></th><td>guacd 호스트, 포트, <code>NONE</code> 또는 <code>SSL</code></td><td>Java에서 열 첫 TCP 소켓의 목적지와 전송 방식을 정합니다.</td></tr>
+        <tr><th scope="row"><code>GuacamoleConfiguration</code></th><td><code>rdp</code> 같은 프로토콜, 기존 guacd 연결 ID(있는 경우), 원격 호스트·계정 등의 접속 설정</td><td>TCP 연결 후 <code>ConfiguredGuacamoleSocket</code>이 guacd에 보낼 명령을 구성합니다.</td></tr>
+        <tr><th scope="row"><code>GuacamoleClientInformation</code></th><td>브라우저 화면 크기, 해상도, 미디어 형식, 시간대, 사용자 이름</td><td>같은 협상에서 화면과 미디어 관련 정보를 보냅니다.</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="source"><a href="https://github.com/apache/guacamole-client/blob/1.6.0/guacamole/src/main/java/org/apache/guacamole/tunnel/TunnelRequestService.java#L204-L219">TunnelRequestService · 접속 객체 호출</a> · <a href="https://github.com/apache/guacamole-client/blob/1.6.0/guacamole/src/main/java/org/apache/guacamole/tunnel/TunnelRequestService.java#L132-L173">브라우저 정보 구성</a></p>
+
+  <h3 id="simple-path">SimpleConnection 경로</h3>
+  <p><code>SimpleConnection.connect(info, tokens)</code>은 토큰 치환을 사용하는 경우 현재 호출의 스레드에 토큰을 보관한 뒤 <code>connect(info)</code>에 위임합니다. 명시적인 <code>proxyConfig</code>가 없으면 <code>LocalEnvironment.getDefaultGuacamoleProxyConfiguration()</code>을 읽습니다. 이 설정의 기본값은 호스트 <code>localhost</code>, 포트 <code>4822</code>, TLS 미사용이며 각각 <code>guacd-hostname</code>, <code>guacd-port</code>, <code>guacd-ssl</code>로 지정할 수 있습니다.</p>
+  <p><code>connect(info)</code>는 원격 연결 설정을 복사해 토큰을 치환하고 <code>proxyConfig.getEncryptionMethod()</code>로 <code>InetGuacamoleSocket</code> 또는 <code>SSLGuacamoleSocket</code>을 만듭니다. Java에서 생성자의 인자가 먼저 평가되므로 실제 TCP 연결은 바깥의 <code>ConfiguredGuacamoleSocket</code> 생성자에 들어가기 전에 시작됩니다. 그 생성자가 다음 단계의 협상을 끝내야 <code>SimpleGuacamoleTunnel</code>이 반환됩니다.</p>
+  <p class="source"><a href="https://github.com/apache/guacamole-client/blob/1.6.0/guacamole-ext/src/main/java/org/apache/guacamole/net/auth/simple/SimpleConnection.java#L238-L316">SimpleConnection · 두 connect() 오버로드</a> · <a href="https://github.com/apache/guacamole-client/blob/1.6.0/guacamole-ext/src/main/java/org/apache/guacamole/environment/LocalEnvironment.java#L426-L434">기본 프록시 설정 로딩</a> · <a href="https://guacamole.apache.org/doc/1.6.0/gug/configuring-guacamole.html#guacamole-properties">공식 설정 문서</a></p>
+
+  <h3 id="jdbc-path">JDBC 경로</h3>
+  <figure class="diagram">
+    <ol class="steps">
+      <li><strong><code>ModeledConnection.connect()</code></strong><br>현재 사용자, 연결 객체, 화면 정보와 토큰을 <code>ConnectionService.connect()</code>에 넘깁니다.</li>
+      <li><strong><code>ConnectionService.connect()</code></strong><br>연결에 대한 <code>READ</code> 권한을 확인하고 <code>tunnelService.getGuacamoleTunnel()</code>을 호출합니다.</li>
+      <li><strong><code>AbstractGuacamoleTunnelService.getGuacamoleTunnel()</code></strong><br>접속 사용권을 확보하고 <code>ActiveConnectionRecord</code>를 만듭니다. <code>assignGuacamoleTunnel()</code>은 활동 기록을 등록하고 접속 설정에 토큰을 치환합니다.</li>
+      <li><strong><code>getUnconfiguredGuacamoleSocket()</code></strong><br><code>ModeledConnection.getGuacamoleProxyConfiguration()</code>이 병합한 주소로 관리형 TCP 또는 TLS 소켓을 생성합니다. JDBC 모델에 호스트·포트·암호화 방식이 지정되어 있으면 해당 항목이 전역 기본값보다 우선합니다.</li>
+      <li><strong><code>ConfiguredGuacamoleSocket</code> → <code>ActiveConnectionRecord.assignGuacamoleTunnel()</code></strong><br>협상이 끝나면 소켓을 사용하는 터널을 생성합니다. JDBC의 터널 UUID는 활동 기록에서 오고, guacd 연결 ID는 협상에서 얻습니다.</li>
+    </ol>
+    <figcaption>직접 연결 하나를 여는 경로입니다. 관리형 소켓은 기본 소켓의 생성자를 그대로 사용하고 <code>close()</code> 후 활동 기록 정리 콜백을 실행합니다.</figcaption>
+  </figure>
+  <p class="source"><a href="https://github.com/apache/guacamole-client/blob/1.6.0/extensions/guacamole-auth-jdbc/modules/guacamole-auth-jdbc-base/src/main/java/org/apache/guacamole/auth/jdbc/connection/ModeledConnection.java#L272-L275">ModeledConnection.connect()</a> · <a href="https://github.com/apache/guacamole-client/blob/1.6.0/extensions/guacamole-auth-jdbc/modules/guacamole-auth-jdbc-base/src/main/java/org/apache/guacamole/auth/jdbc/connection/ModeledConnection.java#L458-L475">연결별 설정 우선순위</a> · <a href="https://github.com/apache/guacamole-client/blob/1.6.0/extensions/guacamole-auth-jdbc/modules/guacamole-auth-jdbc-base/src/main/java/org/apache/guacamole/auth/jdbc/connection/ConnectionService.java#L537-L546">READ 확인</a> · <a href="https://github.com/apache/guacamole-client/blob/1.6.0/extensions/guacamole-auth-jdbc/modules/guacamole-auth-jdbc-base/src/main/java/org/apache/guacamole/auth/jdbc/tunnel/AbstractGuacamoleTunnelService.java#L474-L568">활동 기록, 토큰, 소켓 조립</a> · <a href="https://github.com/apache/guacamole-client/blob/1.6.0/extensions/guacamole-auth-jdbc/modules/guacamole-auth-jdbc-base/src/main/java/org/apache/guacamole/auth/jdbc/tunnel/ActiveConnectionRecord.java#L380-L405">최종 터널 객체</a></p>
+</section>
+
+<section>
+  <h2 id="tcp-wire">JVM과 guacd 사이에서 오가는 것</h2>
+  <p><code>InetGuacamoleSocket(host, port)</code>은 <code>InetAddress.getByName()</code>으로 주소를 해석하고 <code>new Socket()</code>에 <code>connect(address, 15000)</code>을 호출합니다. 15초 연결 제한은 주소 해석 호출 다음에 적용됩니다. 연결이 성립하면 별도의 15초 읽기 제한인 <code>setSoTimeout()</code>과 <code>setTcpNoDelay(true)</code>를 설정합니다. 마지막으로 같은 TCP 연결의 입력과 출력을 각각 <code>ReaderGuacamoleReader</code>와 <code>WriterGuacamoleWriter</code>로 감싸 UTF-8 명령 스트림을 다룹니다.</p>
+  <figure class="diagram">
+    <div class="scroll" tabindex="0" role="region" aria-label="TCP 연결 수립 시퀀스">
+      <table class="sequence">
+        <thead><tr><th scope="col">시점</th><th scope="col">Tomcat JVM</th><th scope="col">커널과 네트워크</th><th scope="col">guacd</th></tr></thead>
+        <tbody>
+          <tr><th scope="row">대기</th><td>웹앱은 연결 객체를 선택</td><td>목적지 포트를 들을 소켓 등록</td><td><code>socket()</code> → <code>bind()</code> → <code>listen()</code></td></tr>
+          <tr><th scope="row">연결</th><td><code>Socket.connect()</code></td><td>Tomcat 임시 포트 → guacd 목적지 포트로 SYN<br>SYN/ACK ← guacd 호스트<br>ACK → guacd 호스트</td><td>커널이 완료한 연결을 <code>accept()</code>로 수락</td></tr>
+          <tr><th scope="row">전달</th><td>UTF-8 reader / writer 준비</td><td>동일 연결의 양방향 바이트 스트림</td><td>수락한 FD를 <code>guacd_connection_thread()</code>에 인계</td></tr>
+          <tr><th scope="row">다음 단계</th><td><code>ConfiguredGuacamoleSocket</code>이 <code>select</code> 전송</td><td>선택에 따라 TCP 위에서 먼저 TLS 협상</td><td><code>guacd_route_connection()</code>이 첫 명령 대기</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <figcaption><code>connect()</code>와 <code>accept()</code>가 성공하면 양쪽 커널에 연결 상태가 생깁니다. guacd의 명령 처리는 스레드에 인계된 뒤 이어집니다.</figcaption>
+  </figure>
+  <p><code>SSLGuacamoleSocket</code>은 기본 <code>SSLSocketFactory</code>로 JSSE 소켓을 만듭니다. 이 경로에서도 먼저 TCP 연결을 성립시키고, 그 위의 TLS 세션에서 Guacamole 명령을 교환합니다. guacd가 TLS 컨텍스트를 사용하도록 설정되어 있으면 연결 스레드가 <code>guac_socket_open_secure()</code>에서 <code>SSL_accept()</code>를 호출합니다. TLS를 사용하지 않는 연결에서는 <code>guac_socket_open()</code>이 FD를 감쌉니다. 브라우저 쪽 WSS의 TLS 설정은 프록시 또는 Tomcat에서 별도로 적용됩니다.</p>
+  <p class="source"><a href="https://github.com/apache/guacamole-client/blob/1.6.0/guacamole-common/src/main/java/org/apache/guacamole/net/InetGuacamoleSocket.java#L65-L120">InetGuacamoleSocket · TCP 옵션과 예외</a> · <a href="https://github.com/apache/guacamole-client/blob/1.6.0/guacamole-common/src/main/java/org/apache/guacamole/net/SSLGuacamoleSocket.java#L84-L114">SSLGuacamoleSocket · TLS 소켓</a> · <a href="https://github.com/apache/guacamole-server/blob/1.6.0/src/libguac/socket-ssl.c#L137-L163">서버의 SSL_accept()</a> · <a href="https://www.rfc-editor.org/rfc/rfc9293.html#section-3.5">TCP 연결 수립 표준</a></p>
+</section>
+
+<section>
+  <h2 id="accept-loop">guacd의 리스너와 연결 스레드</h2>
+  <p>guacd 시작 코드의 <code>bind()</code>는 설정된 주소와 포트에 리스너를 붙입니다. 기본 네이티브 설정은 <code>localhost:4822</code>입니다. 주 루프에서 <code>accept()</code>는 연결 전용 FD를 돌려줍니다. guacd는 수락한 FD에 <code>TCP_NODELAY</code>를 설정한 뒤, 프로세스 맵과 TLS 컨텍스트를 함께 담은 인자를 <code>pthread_create()</code>로 넘겨 <code>guacd_connection_thread()</code>를 시작합니다. 이 스레드를 분리한 주 루프는 다음 <code>accept()</code>에 진입할 수 있습니다.</p>
+  <p>연결 스레드는 수락한 소켓을 <code>guac_socket</code>으로 감싸고 <code>guacd_route_connection()</code>에 넘깁니다. 라우팅 함수가 실제로 읽는 첫 명령은 <code>select</code>입니다. 이 시점까지 구동 중인 프로세스는 Tomcat과 guacd 리스너이며, 새 원격 연결용 자식 프로세스는 프로토콜 이름을 읽는 다음 단계에서 만들어집니다.</p>
+  <p class="source"><a href="https://github.com/apache/guacamole-server/blob/1.6.0/src/guacd/conf.h#L27-L38">네이티브 리슨 기본값</a> · <a href="https://github.com/apache/guacamole-server/blob/1.6.0/src/guacd/daemon.c#L346-L415">리스너 bind()</a> · <a href="https://github.com/apache/guacamole-server/blob/1.6.0/src/guacd/daemon.c#L518-L563">accept()와 연결 스레드 생성</a> · <a href="https://github.com/apache/guacamole-server/blob/1.6.0/src/guacd/connection.c#L366-L402">연결 FD 래핑과 라우팅</a></p>
+</section>
+
+<section>
+  <h2 id="tcp-observation">배포 환경에서 확인할 경계</h2>
+  <ul>
+    <li><strong>같은 네트워크 네임스페이스.</strong> Tomcat과 guacd가 루프백을 공유하면 <code>localhost:4822</code>로 접근할 수 있습니다. 두 컨테이너가 서로 다른 네임스페이스에 있으면 Tomcat의 <code>localhost</code>는 Tomcat 자신의 네임스페이스를 가리킵니다. 공유 네트워크에서 guacd가 리슨하는 주소와 이름을 확인하고, 공식 이미지에서는 <code>GUACD_HOSTNAME</code>에 서비스 이름을 지정할 수 있습니다.</li>
+    <li><strong>트래픽의 출발지.</strong> 외부 리버스 프록시는 브라우저에서 오는 HTTP와 WebSocket을 웹앱 쪽으로 전달합니다. guacd TCP 연결의 출발지는 웹앱을 실행하는 호스트 또는 컨테이너입니다. 방화벽의 Tomcat → guacd 규칙과 guacd → 원격 호스트 규칙은 각각 다른 흐름에 적용됩니다.</li>
+    <li><strong>관찰 지점.</strong> Linux 실습 환경의 guacd 네임스페이스에서 <code>ss -ltn 'sport = :4822'</code>로 리스너를, 연결 시도 중 <code>ss -tn '( sport = :4822 or dport = :4822 )'</code>로 연결을 확인합니다. 연결이 순간적으로 끊기면 Java 로그의 DNS·연결 오류, guacd의 TLS 로그나 <code>select</code> 대기 로그를 시각으로 대조합니다.</li>
+  </ul>
+  <p class="source"><a href="https://guacamole.apache.org/doc/1.6.0/gug/guacamole-docker.html#connecting-guacamole-to-guacd">공식 Docker 문서 · 컨테이너 사이 이름과 네트워크</a> · <a href="https://github.com/apache/guacamole-server/blob/1.6.0/src/guacd/connection.c#L240-L269">첫 명령 실패 로그</a></p>
+  <details>
+    <summary>브라우저에 101이 보이고 guacd TCP 연결이 잡히지 않으면 어디를 볼까요?</summary>
+    <p>웹앱의 토큰과 접속 권한 확인을 먼저 살핍니다. Java가 소켓 생성까지 진입했다면 Java가 계산한 최종 guacd 주소, Tomcat 네임스페이스의 이름 해석, guacd 리스너의 주소·포트 및 경로상의 연결 정책을 점검합니다. <code>ESTAB</code>까지 확인했다면 TLS 설정과 첫 Guacamole 명령의 진행을 확인합니다.</p>
+  </details>
+</section>
+    <div class="pagination" role="navigation" aria-label="과정 탐색"><a rel="prev" href="02-websocket.html">← WebSocket 수락과 권한</a><a rel="next" href="04-handshake.html">핸드셰이크와 원격 연결 →</a></div>
+  </main>
+</div>
+</body>
+</html>

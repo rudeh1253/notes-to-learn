@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>종료와 자원 정리 · Apache Guacamole</title>
+<link rel="stylesheet" href="assets/course.css">
+</head>
+<body>
+<a class="skip" href="#main">본문으로 건너뛰기</a>
+<header>
+  <div class="top"><a class="brand" href="index.html">Apache Guacamole</a><span class="version">소스 기준 1.6.0</span></div>
+</header>
+<div class="layout">
+  <nav aria-label="과정 목차">
+    <strong>학습 목차</strong>
+    <ul>
+      <li><a href="index.html">과정 개요</a></li>
+      <li><a href="01-login.html"><span class="nav-number">01</span>로그인과 요청 구성</a></li>
+      <li><a href="02-websocket.html"><span class="nav-number">02</span>WebSocket 수락과 권한</a></li>
+      <li><a href="03-guacd-socket.html"><span class="nav-number">03</span>guacd TCP 소켓</a></li>
+      <li><a href="04-handshake.html"><span class="nav-number">04</span>핸드셰이크와 원격 연결</a></li>
+      <li><a href="05-relay.html"><span class="nav-number">05</span>화면과 입력 전달</a></li>
+      <li><a href="06-keepalive.html"><span class="nav-number">06</span>Keep-alive와 타임아웃</a></li>
+      <li><a href="07-close.html" aria-current="page"><span class="nav-number">07</span>종료와 자원 정리</a></li>
+      <li><a href="08-http-fallback.html"><span class="nav-number">08</span>HTTP 폴백</a></li>
+    </ul>
+  </nav>
+  <main id="main">
+    <div class="kicker">접속 단계 07</div>
+    <h1>종료와 자원 정리</h1>
+    <p class="lead">원격 접속을 끝내면 브라우저 WebSocket, Java 터널, guacd의 사용자 연결이 차례로 정리됩니다. 공유 접속에서는 사용자 연결과 RDP 플러그인 프로세스의 수명이 다릅니다. 어느 쪽에서 종료가 시작됐는지에 따라 가장 먼저 확인할 상태와 로그가 달라집니다.</p>
+    <details class="page-toc" open>
+      <summary>이 단계에서 다루는 내용</summary>
+      <ul>
+        <li><a href="#close-flow">어느 쪽이 종료를 시작하는가</a></li>
+        <li><a href="#browser-close">브라우저와 Tomcat의 종료 콜백</a></li>
+        <li><a href="#java-close">Java 터널과 세션의 소유 관계</a></li>
+        <li><a href="#native-close">guacd의 사용자와 RDP 프로세스 정리</a></li>
+        <li><a href="#observe-close">종료 위치를 로그와 소켓 상태로 읽기</a></li>
+      </ul>
+    </details>
+
+
+<section>
+  <h2 id="close-flow">어느 쪽이 종료를 시작하는가</h2>
+  <figure class="diagram">
+    <div class="decision">
+      <div class="branch"><span>브라우저 또는 앞단 프록시</span><div class="node browser"><b>사용자가 종료 · 탭 닫힘 · 연결 손실</b><small>명시적 종료에서는 Guacamole disconnect와 WebSocket 종료가 이어짐</small></div></div>
+      <div class="branch"><span>guacd 또는 원격 호스트</span><div class="node native"><b>플러그인 종료 · EOF · 읽기 오류</b><small>Java 읽기 스레드에서 감지해 WebSocket 종료</small></div></div>
+      <div class="edge" aria-hidden="true">↘　↙</div>
+      <div class="node java center"><b>GuacamoleWebSocketTunnelEndpoint.onClose()</b><small>사용자 터널 close() → 웹앱 세션 연결 해제 → Java 소켓 close()</small></div>
+      <div class="edge" aria-hidden="true">↓</div>
+      <div class="node native center"><b>guacd 사용자 정리 → 남은 사용자 수 확인</b><small>마지막 사용자였다면 자식 프로세스와 원격 프로토콜 접속도 정리</small></div>
+    </div>
+    <figcaption>정상 종료, 전송 오류, 타임아웃이 공통 정리 경로로 합류합니다. 고장 위치에 따라 일부 단계의 감지와 자원 정리가 병행됩니다.</figcaption>
+  </figure>
+  <p><code>disconnect</code>는 Guacamole 프로토콜 명령입니다. WebSocket Close는 브라우저와 웹앱 사이의 전송 계층 메시지입니다. Java와 guacd, guacd와 RDP 서버에는 각각 독립된 소켓 종료가 이어집니다.</p>
+</section>
+
+<section>
+  <h2 id="browser-close">브라우저와 Tomcat의 종료 콜백</h2>
+  <ol class="steps">
+    <li><strong><code>Guacamole.Client.disconnect()</code></strong>가 상태를 <code>DISCONNECTING</code>으로 바꾸고 <code>stopKeepAlive()</code>를 호출합니다. <code>sendMessage("disconnect")</code>로 명령을 보낸 뒤 <code>tunnel.disconnect()</code>를 호출하고 상태를 <code>DISCONNECTED</code>로 전환합니다.</li>
+    <li><strong><code>ChainedTunnel</code></strong>은 연결할 때 선택한 터널의 <code>sendMessage</code>와 <code>disconnect</code>를 위임 대상으로 설치해 둡니다. WebSocket 경로에서는 <code>WebSocketTunnel.disconnect()</code>가 <code>close_tunnel()</code>을 호출합니다. 이 함수는 수신·불안정·ping 타이머를 해제하고 터널 상태를 <code>CLOSED</code>로 바꾼 뒤 브라우저의 <code>WebSocket.close()</code>를 호출합니다.</li>
+    <li><strong>Tomcat</strong>은 WebSocket 세션이 끝날 때 <code>GuacamoleWebSocketTunnelEndpoint.onClose(session, closeReason)</code>을 호출합니다. 엔드포인트는 보관하고 있는 <code>GuacamoleTunnel</code>에 <code>close()</code>를 위임합니다.</li>
+  </ol>
+  <p>반대 방향에서는 Java의 읽기 스레드가 <code>GuacamoleReader.read()</code>의 EOF나 예외를 감지합니다. 엔드포인트는 <code>closeConnection()</code>에서 WebSocket 규격의 종료 코드를 고르고, Guacamole 상태 코드를 십진 문자열로 바꿔 <code>CloseReason</code>에 넣습니다. 브라우저의 <code>socket.onclose</code>는 설명 문자열이 있으면 그 상태 값을 사용하고, 없으면 <code>event.code</code>를 매핑합니다.</p>
+  <div class="callout"><p><strong>의도와 전달 결과를 구분합니다.</strong> <code>disconnect</code> 명령을 보내는 코드는 명시적 종료 경로에 있습니다. 탭이나 네트워크가 갑자기 사라지면 서버 쪽에서는 전송 종료, EOF 또는 읽기 타임아웃으로 먼저 관찰할 수 있습니다.</p></div>
+  <p class="source"><a href="https://github.com/apache/guacamole-client/blob/1.6.0/guacamole-common-js/src/main/webapp/modules/Client.js#L1832-L1847">Client.js · 명시적 종료</a><a href="https://github.com/apache/guacamole-client/blob/1.6.0/guacamole-common-js/src/main/webapp/modules/Tunnel.js#L926-L944">Tunnel.js · 타이머 해제와 socket.close()</a><a href="https://github.com/apache/guacamole-client/blob/1.6.0/guacamole-common-js/src/main/webapp/modules/Tunnel.js#L997-L1011">브라우저 onclose</a><a href="https://github.com/apache/guacamole-client/blob/1.6.0/guacamole-common/src/main/java/org/apache/guacamole/websocket/GuacamoleWebSocketTunnelEndpoint.java#L92-L110">WebSocket 종료 상태 변환</a><a href="https://github.com/apache/guacamole-client/blob/1.6.0/guacamole-common/src/main/java/org/apache/guacamole/websocket/GuacamoleWebSocketTunnelEndpoint.java#L246-L292">Java 읽기 종료</a><a href="https://github.com/apache/guacamole-client/blob/1.6.0/guacamole-common/src/main/java/org/apache/guacamole/websocket/GuacamoleWebSocketTunnelEndpoint.java#L358-L373">엔드포인트 onClose()</a></p>
+</section>
+
+<section>
+  <h2 id="java-close">Java 터널과 세션의 소유 관계</h2>
+  <p><code>TunnelRequestService.createAssociatedTunnel()</code>은 인증 확장이 만든 원래 터널을 <code>UserTunnel</code>로 감쌉니다. 이 래퍼는 <code>GuacamoleSession.addTunnel()</code>로 세션에 등록되며, 엔드포인트에도 같은 래퍼가 반환됩니다. 반환 객체의 <code>close()</code>가 실제 정리 순서를 정합니다.</p>
+  <span class="path">WebSocket부터 TCP까지 · 호출 순서 요약</span>
+  <pre><code>GuacamoleWebSocketTunnelEndpoint.onClose(session, reason)
+  → UserTunnel.close()                         // 서비스가 생성한 익명 하위 클래스
+    → fireTunnelClosedEvent(...)
+    → GuacamoleSession.removeTunnel(uuid)
+    → StreamInterceptingTunnel.close()
+      → DelegatingGuacamoleTunnel.close()
+      → 원래 터널.close() → GuacamoleSocket.close()
+      → 가로챈 입력·출력 스트림도 정리</code></pre>
+  <p><code>removeTunnel()</code>은 로그인 세션에 연결된 터널 목록에서 UUID를 지우고 세션의 최근 접근 시각을 갱신합니다. 단순 연결의 <code>AbstractGuacamoleTunnel.close()</code>는 <code>getSocket().close()</code>를 호출하고, <code>InetGuacamoleSocket.close()</code>는 실제 Java 소켓을 닫습니다. JDBC 확장의 관리 소켓에는 정리 태스크가 붙어 있어 소켓이 닫힐 때 해당 연결의 활동 상태도 정리할 수 있습니다.</p>
+  <p>로그아웃은 세션 전체에 영향을 줍니다. 토큰 삭제 요청은 <code>AuthenticationService.destroyGuacamoleSession()</code>으로 세션을 제거한 뒤 <code>GuacamoleSession.invalidate()</code>를 호출합니다. <code>invalidate()</code>는 그 세션에 등록된 모든 터널에 <code>close()</code>를 시도하고 사용자 컨텍스트를 무효화합니다.</p>
+  <p class="source"><a href="https://github.com/apache/guacamole-client/blob/1.6.0/guacamole/src/main/java/org/apache/guacamole/tunnel/TunnelRequestService.java#L258-L314">세션과 터널 래퍼의 연결</a><a href="https://github.com/apache/guacamole-client/blob/1.6.0/guacamole/src/main/java/org/apache/guacamole/tunnel/StreamInterceptingTunnel.java#L160-L175">가로챈 스트림 정리</a><a href="https://github.com/apache/guacamole-client/blob/1.6.0/guacamole-common/src/main/java/org/apache/guacamole/net/AbstractGuacamoleTunnel.java#L118-L126">터널의 소켓 위임</a><a href="https://github.com/apache/guacamole-client/blob/1.6.0/guacamole-common/src/main/java/org/apache/guacamole/net/InetGuacamoleSocket.java#L124-L134">TCP 소켓 close()</a><a href="https://github.com/apache/guacamole-client/blob/1.6.0/extensions/guacamole-auth-jdbc/modules/guacamole-auth-jdbc-base/src/main/java/org/apache/guacamole/auth/jdbc/tunnel/ManagedInetGuacamoleSocket.java#L60-L66">JDBC 관리 소켓의 정리</a><a href="https://github.com/apache/guacamole-client/blob/1.6.0/guacamole/src/main/java/org/apache/guacamole/rest/auth/AuthenticationService.java#L488-L500">로그아웃 세션 제거</a><a href="https://github.com/apache/guacamole-client/blob/1.6.0/guacamole/src/main/java/org/apache/guacamole/GuacamoleSession.java#L263-L309">등록 해제와 세션 무효화</a></p>
+</section>
+
+<section>
+  <h2 id="native-close">guacd의 사용자와 RDP 프로세스 정리</h2>
+  <ol class="steps">
+    <li><strong>사용자 입력 종료.</strong> <code>guac_user_input_thread()</code>는 파서 읽기 실패와 종료 상태를 확인합니다. <code>disconnect</code> 명령의 libguac 핸들러 <code>__guac_handle_disconnect()</code>는 <code>guac_user_stop()</code>으로 해당 사용자를 중지합니다. 입력 대기 시간 초과에서는 <code>guac_user_abort()</code>로 상태를 보고합니다.</li>
+    <li><strong>개별 사용자 해제.</strong> <code>guac_user_start()</code>가 입력 스레드에 <code>pthread_join()</code>한 뒤 종료 명령 전송을 시도합니다. <code>guac_user_handle_connection()</code>이 <code>guac_client_remove_user()</code>로 사용자를 제거합니다. 부모의 소켓 I/O 스레드도 양방향 전달을 마치고 TCP 소켓과 Unix 소켓을 정리합니다.</li>
+    <li><strong>마지막 사용자의 경우.</strong> <code>guacd_user_thread()</code>는 <code>client-&gt;connected_users == 0</code>이면 <code>guacd_proc_stop()</code>을 호출합니다. 자식 프로세스에서는 클라이언트 상태를 중지로 바꾸고, 사용자 FD를 기다리는 내부 제어 소켓을 <code>shutdown()</code>과 <code>close()</code>로 정리해 수신 루프를 깨웁니다.</li>
+    <li><strong>플러그인과 부모 프로세스.</strong> RDP 접속 루프는 <code>freerdp_disconnect()</code>와 렌더링 스레드 정리를 수행합니다. guacd 부모의 라우팅 스레드는 <code>waitpid()</code> 후 <code>guacd_proc_map_remove()</code>로 공유에 쓰던 접속 ID를 제거합니다.</li>
+  </ol>
+  <p>공유 접속의 다른 사용자가 남아 있으면 한 사용자의 Java→guacd TCP 세션을 닫아도 기존 RDP 접속을 계속 사용할 수 있습니다. 원격 운영체제가 데스크톱 세션을 보존하거나 로그오프하는 시점은 원격 서버 정책에 따릅니다.</p>
+  <p class="source"><a href="https://github.com/apache/guacamole-server/blob/1.6.0/src/libguac/user-handlers.c#L625-L630">disconnect 명령 핸들러</a><a href="https://github.com/apache/guacamole-server/blob/1.6.0/src/libguac/user-handshake.c#L130-L177">사용자 입력 루프</a><a href="https://github.com/apache/guacamole-server/blob/1.6.0/src/libguac/user-handshake.c#L205-L230">입력 스레드 정리</a><a href="https://github.com/apache/guacamole-server/blob/1.6.0/src/libguac/user-handshake.c#L338-L366">guac_client 사용자 제거</a><a href="https://github.com/apache/guacamole-server/blob/1.6.0/src/guacd/proc.c#L81-L109">마지막 사용자 검사</a><a href="https://github.com/apache/guacamole-server/blob/1.6.0/src/guacd/proc.c#L516-L538">자식 제어 소켓 정리</a><a href="https://github.com/apache/guacamole-server/blob/1.6.0/src/guacd/connection.c#L318-L350">부모의 waitpid()와 맵 제거</a><a href="https://github.com/apache/guacamole-server/blob/1.6.0/src/protocols/rdp/rdp.c#L654-L690">FreeRDP와 렌더링 정리</a></p>
+</section>
+
+<section>
+  <h2 id="observe-close">종료 위치를 로그와 소켓 상태로 읽기</h2>
+  <div class="scroll" role="region" tabindex="0" aria-label="종료 위치별 관찰 신호">
+    <table>
+      <thead><tr><th scope="col">관찰 지점</th><th scope="col">확인할 신호</th><th scope="col">해석</th></tr></thead>
+      <tbody>
+        <tr><th scope="row">브라우저 DevTools</th><td>WebSocket의 마지막 <code>disconnect</code>, 종료 시각과 상태</td><td>정상적인 명시 종료라면 입력 명령과 전송 종료가 가까이 있습니다. 상태만 있다면 웹앱과 프록시 로그 시각을 비교합니다.</td></tr>
+        <tr><th scope="row">웹앱</th><td>접속 종료 로그, <code>Connection to guacd terminated abnormally</code>, 세션의 터널 제거</td><td>guacd 읽기가 먼저 끊겼는지, WebSocket <code>onClose()</code>가 먼저 호출됐는지 확인할 지점입니다.</td></tr>
+        <tr><th scope="row">guacd 호스트</th><td><code>ss -tn '( sport = :4822 or dport = :4822 )'</code>, 마지막 사용자 및 접속 ID 정리 로그</td><td><code>ESTAB</code>이 사라지면 해당 TCP 연결은 종료 중이거나 닫힌 상태입니다. <code>TIME-WAIT</code>가 잠시 남을 수 있습니다. 남은 공유 참가자가 있으면 플러그인과 원격 소켓은 지속됩니다.</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <details><summary>브라우저가 끊긴 직후 guacd의 RDP 프로세스가 잠시 보이는 이유는 무엇인가요?</summary><p>WebSocket과 guacd 쪽 TCP의 정리는 각각의 콜백과 I/O 루프에서 진행됩니다. guacd는 각 사용자 I/O가 끝난 뒤 남은 참가자 수를 확인합니다. 마지막 참가자였다면 플러그인 정리와 부모의 <code>waitpid()</code>가 이어집니다. 구간별 로그 시각과 연결 ID를 맞춰 보면 어느 단계에 있는지 알 수 있습니다.</p></details>
+</section>
+    <div class="pagination" role="navigation" aria-label="과정 탐색"><a rel="prev" href="06-keepalive.html">← Keep-alive와 타임아웃</a><a rel="next" href="08-http-fallback.html">HTTP 폴백 →</a></div>
+  </main>
+</div>
+</body>
+</html>

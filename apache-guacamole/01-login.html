@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>로그인과 접속 요청 구성 · Apache Guacamole</title>
+<link rel="stylesheet" href="assets/course.css">
+</head>
+<body>
+<a class="skip" href="#main">본문으로 건너뛰기</a>
+<header>
+  <div class="top"><a class="brand" href="index.html">Apache Guacamole</a><span class="version">소스 기준 1.6.0</span></div>
+</header>
+<div class="layout">
+  <nav aria-label="과정 목차">
+    <strong>학습 목차</strong>
+    <ul>
+      <li><a href="index.html">과정 개요</a></li>
+      <li><a href="01-login.html" aria-current="page"><span class="nav-number">01</span>로그인과 요청 구성</a></li>
+      <li><a href="02-websocket.html"><span class="nav-number">02</span>WebSocket 수락과 권한</a></li>
+      <li><a href="03-guacd-socket.html"><span class="nav-number">03</span>guacd TCP 소켓</a></li>
+      <li><a href="04-handshake.html"><span class="nav-number">04</span>핸드셰이크와 원격 연결</a></li>
+      <li><a href="05-relay.html"><span class="nav-number">05</span>화면과 입력 전달</a></li>
+      <li><a href="06-keepalive.html"><span class="nav-number">06</span>Keep-alive와 타임아웃</a></li>
+      <li><a href="07-close.html"><span class="nav-number">07</span>종료와 자원 정리</a></li>
+      <li><a href="08-http-fallback.html"><span class="nav-number">08</span>HTTP 폴백</a></li>
+    </ul>
+  </nav>
+  <main id="main">
+    <div class="kicker">접속 단계 01</div>
+    <h1>로그인과 접속 요청 구성</h1>
+    <p class="lead">브라우저는 먼저 일반 HTTP 요청으로 Guacamole 웹앱에 로그인합니다. 응답으로 받은 <code>authToken</code>과 사용자가 선택한 연결 객체의 식별자를 조합하면, 다음 단계에서 WebSocket을 열 때 사용할 쿼리가 만들어집니다.</p>
+    <details class="page-toc" open>
+      <summary>이 단계에서 다루는 내용</summary>
+      <ul>
+        <li><a href="#login-flow">로그인 요청에서 세션까지</a></li>
+        <li><a href="#session-scope">토큰과 세션이 저장되는 위치</a></li>
+        <li><a href="#connect-string">연결 객체에서 WebSocket 쿼리까지</a></li>
+        <li><a href="#observe-login">개발자 도구에서 확인</a></li>
+      </ul>
+    </details>
+
+
+<section>
+  <h2 id="login-flow">로그인 요청에서 세션까지</h2>
+  <figure class="diagram">
+    <div class="scroll" tabindex="0" role="region" aria-label="로그인 요청과 응답 시퀀스">
+      <table class="sequence">
+        <thead><tr><th scope="col">순서</th><th scope="col">브라우저</th><th scope="col">리버스 프록시</th><th scope="col">Tomcat의 웹앱</th></tr></thead>
+        <tbody>
+          <tr><th scope="row">로그인 전송</th><td><code>login()</code> → <code>authenticationService.authenticate()</code></td><td>HTTPS 수신 → HTTP 업스트림</td><td><code>POST /guacamole/api/tokens</code> → <code>TokenRESTService.createToken()</code></td></tr>
+          <tr><th scope="row">인증</th><td>HTTP 응답 대기</td><td>업스트림 응답 대기</td><td><code>AuthenticationService.authenticate()</code> → <code>AuthenticationProvider</code> → <code>AuthenticatedUser</code></td></tr>
+          <tr><th scope="row">세션 생성</th><td>HTTP 응답 대기</td><td>업스트림 응답 대기</td><td><code>getUserContexts()</code> → <code>GuacamoleSession</code> → <code>TokenSessionMap.put()</code></td></tr>
+          <tr><th scope="row">토큰 반환</th><td><code>AuthenticationResult</code>로 저장 ←</td><td>JSON 전달 ←</td><td><code>APIAuthenticationResult</code> → JSON</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <figcaption>외부 HTTPS를 프록시에서 종료하고 Tomcat에는 HTTP로 전달하는 배포 예시입니다. 로그인 요청은 JSON 응답으로 끝납니다.</figcaption>
+  </figure>
+  <ol>
+    <li><strong>폼에서 HTTP 요청으로.</strong> AngularJS 로그인 디렉티브의 <code>$scope.login()</code>은 현재 URL의 인증 파라미터와 입력 필드 값을 합칩니다. 입력 필드가 같은 이름의 URL 값을 덮어씁니다. <code>authenticationService.authenticate()</code>는 이 데이터를 <code>requestService</code>에 넘겨 <code>application/x-www-form-urlencoded</code> 형식으로 <code>POST api/tokens</code>를 보냅니다.</li>
+    <li><strong>HTTP에서 Java 객체로.</strong> <code>RESTServiceModule.configureServlets()</code>가 컨텍스트 내부의 <code>/api/*</code>를 Jersey에 매핑합니다. Jersey는 <code>@Path("/tokens")</code>와 <code>@POST</code>를 통해 <code>TokenRESTService.createToken()</code>을 호출합니다. 이 메서드는 폼 소비 전의 요청 정보를 <code>APIRequest</code>로 재구성하고, <code>getCredentials()</code>로 사용자 이름·비밀번호·요청을 <code>Credentials</code>에 담습니다.</li>
+    <li><strong>인증 확장 호출.</strong> <code>AuthenticationService.authenticate(credentials, token)</code>는 등록된 제공자의 <code>updateCredentials()</code>를 순회합니다. 신규 로그인에서는 제공자별 <code>authenticateUser(credentials)</code>를 순서대로 호출하고, 먼저 성공한 제공자의 <code>AuthenticatedUser</code>를 사용합니다. 요청에 유효한 기존 토큰이 있어 대응하는 세션을 찾으면, 기존 사용자를 바탕으로 인증 결과와 사용자 컨텍스트를 갱신합니다.</li>
+    <li><strong>사용자가 볼 수 있는 객체 범위 구성.</strong> 신규 세션의 <code>getUserContexts()</code>는 제공자마다 <code>getUserContext(authenticatedUser)</code>를 호출합니다. 값이 있는 경우 <code>DecorationService.decorate()</code>가 반환한 컨텍스트를 수집합니다. 한 제공자로 로그인하고 여러 제공자가 노출하는 연결 목록을 볼 수 있는 이유가 이 단계에 있습니다.</li>
+    <li><strong>세션 저장과 응답.</strong> 신규 로그인에는 <code>authTokenGenerator.getToken()</code>으로 발급한 토큰을 키로, 사용자와 컨텍스트를 담은 <code>GuacamoleSession</code>을 값으로 저장합니다. <code>TokenRESTService</code>는 그 토큰으로 세션을 조회해 <code>APIAuthenticationResult</code>를 돌려줍니다. JSON 필드는 <code>authToken</code>, <code>username</code>, <code>dataSource</code>, <code>availableDataSources</code>입니다.</li>
+  </ol>
+  <p class="source"><a href="https://github.com/apache/guacamole-client/blob/1.6.0/guacamole/src/main/frontend/src/app/login/directives/login.js#L176-L195">로그인 폼 처리</a> · <a href="https://github.com/apache/guacamole-client/blob/1.6.0/guacamole/src/main/frontend/src/app/auth/service/authenticationService.js#L187-L243">프론트엔드 인증 서비스</a> · <a href="https://github.com/apache/guacamole-client/blob/1.6.0/guacamole/src/main/java/org/apache/guacamole/rest/RESTServiceModule.java#L69-L100">REST 매핑과 의존성</a> · <a href="https://github.com/apache/guacamole-client/blob/1.6.0/guacamole/src/main/java/org/apache/guacamole/rest/auth/TokenRESTService.java#L159-L196">토큰 REST 엔드포인트</a> · <a href="https://github.com/apache/guacamole-client/blob/1.6.0/guacamole/src/main/java/org/apache/guacamole/rest/auth/AuthenticationService.java#L121-L155">인증 제공자 호출</a> · <a href="https://github.com/apache/guacamole-client/blob/1.6.0/guacamole/src/main/java/org/apache/guacamole/rest/auth/AuthenticationService.java#L305-L327">사용자 컨텍스트 생성</a> · <a href="https://github.com/apache/guacamole-client/blob/1.6.0/guacamole/src/main/java/org/apache/guacamole/rest/auth/AuthenticationService.java#L357-L415">세션 생성과 갱신</a> · <a href="https://github.com/apache/guacamole-client/blob/1.6.0/guacamole/src/main/java/org/apache/guacamole/rest/auth/APIAuthenticationResult.java#L29-L125">응답 필드</a></p>
+</section>
+
+<section>
+  <h2 id="session-scope">토큰과 세션이 저장되는 위치</h2>
+  <div class="scroll" tabindex="0" role="region" aria-label="로그인 상태 객체의 저장 위치">
+    <table>
+      <thead><tr><th scope="col">위치</th><th scope="col">객체</th><th scope="col">다음 단계에 쓰이는 값</th></tr></thead>
+      <tbody>
+        <tr><th scope="row">브라우저</th><td><code>authenticationService</code>의 <code>cachedResult</code>와 <code>localStorageService</code></td><td><code>getCurrentToken()</code>은 메모리의 토큰을 우선 사용하고, 없으면 <code>GUAC_AUTH_TOKEN</code>을 조회합니다. 성공 결과 중 익명 사용자를 제외한 토큰을 지속 저장합니다.</td></tr>
+        <tr><th scope="row">웹앱 인스턴스</th><td><code>HashTokenSessionMap</code> 내부 <code>ConcurrentHashMap&lt;String, GuacamoleSession&gt;</code></td><td><code>AuthenticationService.getGuacamoleSession(authToken)</code>이 조회합니다. 웹앱 시작 시 <code>GuacamoleServletContextListener.contextInitialized()</code>가 맵을 만들고 <code>RESTServiceModule</code>이 주입합니다.</td></tr>
+        <tr><th scope="row">웹앱 세션</th><td><code>AuthenticatedUser</code>, 제공자별 <code>DecoratedUserContext</code>, 활성 터널 맵</td><td><code>getUserContext(GUAC_DATA_SOURCE)</code>가 연결 조회 범위를 결정합니다. 이후 생성된 Java 터널도 이 세션에 등록됩니다.</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>로그인 API는 브라우저에서 프록시와 Tomcat으로 가는 일반 HTTPS·HTTP 경로를 탑니다. JDBC나 LDAP 등 인증 확장이 있다면 웹앱에서 해당 저장소로 접근할 수 있습니다. guacd TCP는 사용자의 원격 접속 요청을 처리하는 후속 단계에서 열립니다. 프록시가 외부 경로를 바꿔 제공하는 배포에서는 <code>/api/tokens</code> 요청을 해당 WAR 컨텍스트에 맞춰 라우팅합니다.</p>
+  <p>기본 세션 맵은 웹앱 인스턴스 메모리에 있습니다. 웹앱 두 대가 같은 JDBC 데이터베이스를 사용해도 한쪽 인스턴스의 세션 맵에 생성한 토큰은 다른 쪽 맵에서 조회되지 않습니다. 여러 인스턴스를 쓰는 배포에서 로그인과 터널 요청의 대상 인스턴스를 확인하면, 로그인 직후에 토큰 조회가 실패하는 원인을 좁힐 수 있습니다.</p>
+  <p>웹앱의 세션 정리 작업은 확장이 무효화한 컨텍스트를 검사하고, 활성 터널이 없는 세션에 유휴 만료를 적용합니다. <code>api-session-timeout</code>의 기본값은 60분입니다. 이후의 WebSocket 수신 타이머와 guacd 소켓 타이머는 다른 시점에 작동합니다.</p>
+  <p class="source"><a href="https://github.com/apache/guacamole-client/blob/1.6.0/guacamole/src/main/frontend/src/app/auth/service/authenticationService.js#L125-L151">브라우저의 토큰 보관</a> · <a href="https://github.com/apache/guacamole-client/blob/1.6.0/guacamole/src/main/frontend/src/app/auth/service/authenticationService.js#L458-L468">현재 토큰 조회</a> · <a href="https://github.com/apache/guacamole-client/blob/1.6.0/guacamole/src/main/java/org/apache/guacamole/GuacamoleServletContextListener.java#L205-L219">서버 세션 맵 초기화</a> · <a href="https://github.com/apache/guacamole-client/blob/1.6.0/guacamole/src/main/java/org/apache/guacamole/rest/auth/HashTokenSessionMap.java#L47-L85">세션 맵과 유휴 시간 설정</a> · <a href="https://github.com/apache/guacamole-client/blob/1.6.0/guacamole/src/main/java/org/apache/guacamole/rest/auth/HashTokenSessionMap.java#L125-L162">세션 정리 작업</a> · <a href="https://guacamole.apache.org/doc/1.6.0/gug/reverse-proxy.html">프록시와 컨텍스트 경로</a></p>
+</section>
+
+<section>
+  <h2 id="connect-string">연결 객체에서 WebSocket 쿼리까지</h2>
+  <figure class="diagram">
+    <ol class="steps">
+      <li><strong>열 연결 결정</strong><br><code>clientController</code> → <code>guacClientManager.getManagedClientGroup(id)</code> → 필요 시 <code>ManagedClient.getInstance(id)</code></li>
+      <li><strong>클라이언트 구성</strong><br><code>ManagedClient</code>가 <code>Guacamole.Client</code>와 터널 객체를 보유합니다. WebSocket API가 있는 브라우저의 체인 순서는 WebSocket, HTTP입니다.</li>
+      <li><strong>표시 영역 크기 확인</strong><br><code>guacClient</code> 디렉티브의 <code>mainElementResized()</code> → <code>ManagedClient.connect()</code> → <code>ClientIdentifier.fromString()</code></li>
+      <li><strong>요청 데이터 구성</strong><br><code>getConnectString()</code> → 토큰·대상·화면 정보 → 이미지 MIME 감지 완료 → 쿼리 문자열로 Promise 해결</li>
+      <li><strong>전송 계층 시작</strong><br><code>managedClient.client.connect(connectString)</code> → <code>Guacamole.Client.connect()</code> → <code>tunnel.connect(data)</code></li>
+    </ol>
+    <figcaption>객체 생성과 통신 시작은 별도 호출입니다. 브라우저의 표시 영역을 측정한 이후 초기 화면 정보를 함께 보낼 수 있습니다.</figcaption>
+  </figure>
+  <p><code>ClientIdentifier</code>는 <code>id</code>, <code>type</code>, <code>dataSource</code>를 한 쌍의 인코딩·디코딩 메서드로 변환합니다. <code>toString()</code>은 세 값을 NUL 문자로 연결해 base64url로 인코딩하고, <code>fromString()</code>은 그 값을 해석합니다. 예를 들어 <code>dataSource = mysql</code>, <code>type = c</code>, <code>id = 42</code>는 MySQL 제공자 범위의 저장 연결 42를 가리킵니다. 브라우저가 이 객체를 참조해 보낸 값을 서버가 다시 해당 사용자의 디렉터리에서 확인합니다.</p>
+  <p><code>getConnectString()</code>은 문자열 값을 URL 인코딩하고, 표시 영역의 CSS 픽셀에 <code>devicePixelRatio</code>를 곱해 폭·높이를 계산합니다. DPI는 <code>96 × devicePixelRatio</code>를 사용하며 이 숫자들은 내림 처리됩니다. <code>guacAudio.supported</code>와 <code>guacVideo.supported</code>의 값을 각각 여러 개의 파라미터로 추가합니다. <code>guacImage.getSupportedMimetypes()</code>가 해결되면 이미지 항목을 덧붙여 완성된 문자열을 반환합니다.</p>
+  <div class="scroll" tabindex="0" role="region" aria-label="접속 쿼리 파라미터">
+    <table>
+      <thead><tr><th scope="col">필드</th><th scope="col">출처</th><th scope="col">웹앱이 읽는 용도</th></tr></thead>
+      <tbody>
+        <tr><th scope="row"><code>token</code></th><td><code>authenticationService.getCurrentToken()</code></td><td>이전에 만든 <code>GuacamoleSession</code> 조회</td></tr>
+        <tr><th scope="row"><code>GUAC_DATA_SOURCE</code>, <code>GUAC_TYPE</code>, <code>GUAC_ID</code></th><td><code>ClientIdentifier</code></td><td>제공자, 디렉터리 종류, 디렉터리 안의 객체를 차례로 식별</td></tr>
+        <tr><th scope="row"><code>GUAC_WIDTH</code>, <code>GUAC_HEIGHT</code>, <code>GUAC_DPI</code>, <code>GUAC_TIMEZONE</code></th><td>표시 영역·픽셀 비율·사용자 설정</td><td><code>GuacamoleClientInformation</code>의 화면·시간대 정보</td></tr>
+        <tr><th scope="row"><code>GUAC_AUDIO</code>, <code>GUAC_VIDEO</code>, <code>GUAC_IMAGE</code></th><td>브라우저가 지원하는 MIME 유형</td><td>여러 값이 추가될 수 있는 기능 목록. 이후 guacd 협상에 사용</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="source"><a href="https://github.com/apache/guacamole-client/blob/1.6.0/guacamole/src/main/frontend/src/app/client/controllers/clientController.js#L243-L258">화면 컨트롤러</a> · <a href="https://github.com/apache/guacamole-client/blob/1.6.0/guacamole/src/main/frontend/src/app/client/services/guacClientManager.js#L152-L190">관리 클라이언트 생성</a> · <a href="https://github.com/apache/guacamole-client/blob/1.6.0/guacamole/src/main/frontend/src/app/client/types/ManagedClient.js#L368-L391">터널과 클라이언트 조합</a> · <a href="https://github.com/apache/guacamole-client/blob/1.6.0/guacamole/src/main/frontend/src/app/client/directives/guacClient.js#L444-L470">표시 영역과 접속 시점</a> · <a href="https://github.com/apache/guacamole-client/blob/1.6.0/guacamole/src/main/frontend/src/app/navigation/types/ClientIdentifier.js#L174-L214">연결 ID 인코딩과 해석</a> · <a href="https://github.com/apache/guacamole-client/blob/1.6.0/guacamole/src/main/frontend/src/app/client/types/ManagedClient.js#L276-L322">쿼리 조립</a> · <a href="https://github.com/apache/guacamole-client/blob/1.6.0/guacamole/src/main/frontend/src/app/client/types/ManagedClient.js#L722-L737">비동기 쿼리 완성과 connect 호출</a></p>
+</section>
+
+<section>
+  <h2 id="observe-login">개발자 도구에서 확인</h2>
+  <ol>
+    <li>테스트 계정으로 로그인할 때 Network의 <code>POST …/api/tokens</code>를 찾고, 요청의 콘텐츠 타입과 응답 필드 이름을 확인합니다.</li>
+    <li>허용된 연결을 선택해 <code>websocket-tunnel</code>의 Query String Parameters를 확인합니다. 응답의 <code>authToken</code>이 후속 요청의 <code>token</code>이 됩니다. 값을 메모하거나 요청 화면을 공유할 때는 토큰을 가립니다.</li>
+    <li>서로 다른 브라우저 표시 영역 크기에서 접속해 <code>GUAC_WIDTH</code>와 <code>GUAC_HEIGHT</code>가 초기 크기라는 점을 확인합니다.</li>
+  </ol>
+  <details>
+    <summary>로그인 응답으로 어느 구간까지 확인할 수 있나요?</summary>
+    <p>로그인 요청이 웹앱의 REST 리소스에 도달했고, 인증 확장이 사용자를 인식해 세션을 생성하거나 갱신했다는 것을 확인할 수 있습니다. WebSocket 업그레이드와 접속 객체 권한 확인은 <a href="02-websocket.html">다음 단계</a>에서 관찰합니다.</p>
+  </details>
+</section>
+    <div class="pagination" role="navigation" aria-label="과정 탐색"><a rel="prev" href="index.html">← 과정 개요</a><a rel="next" href="02-websocket.html">WebSocket 수락과 권한 →</a></div>
+  </main>
+</div>
+</body>
+</html>

@@ -1,0 +1,148 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>화면과 입력의 양방향 전달 · Apache Guacamole</title>
+<link rel="stylesheet" href="assets/course.css">
+</head>
+<body>
+<a class="skip" href="#main">본문으로 건너뛰기</a>
+<header>
+  <div class="top"><a class="brand" href="index.html">Apache Guacamole</a><span class="version">소스 기준 1.6.0</span></div>
+</header>
+<div class="layout">
+  <nav aria-label="과정 목차">
+    <strong>학습 목차</strong>
+    <ul>
+      <li><a href="index.html">과정 개요</a></li>
+      <li><a href="01-login.html"><span class="nav-number">01</span>로그인과 요청 구성</a></li>
+      <li><a href="02-websocket.html"><span class="nav-number">02</span>WebSocket 수락과 권한</a></li>
+      <li><a href="03-guacd-socket.html"><span class="nav-number">03</span>guacd TCP 소켓</a></li>
+      <li><a href="04-handshake.html"><span class="nav-number">04</span>핸드셰이크와 원격 연결</a></li>
+      <li><a href="05-relay.html" aria-current="page"><span class="nav-number">05</span>화면과 입력 전달</a></li>
+      <li><a href="06-keepalive.html"><span class="nav-number">06</span>Keep-alive와 타임아웃</a></li>
+      <li><a href="07-close.html"><span class="nav-number">07</span>종료와 자원 정리</a></li>
+      <li><a href="08-http-fallback.html"><span class="nav-number">08</span>HTTP 폴백</a></li>
+    </ul>
+  </nav>
+  <main id="main">
+    <div class="kicker">접속 단계 05</div>
+    <h1>화면과 입력의 양방향 전달</h1>
+    <p class="lead">guacd 협상이 끝나면 Java 웹앱의 WebSocket 엔드포인트와 guacd 자식 프로세스가 같은 접속의 양방향 스트림을 유지합니다. 브라우저의 키 입력 한 건을 원격 호스트까지 보내고, 그 결과로 바뀐 화면이 Canvas에 그려지는 경로를 추적합니다.</p>
+    <details class="page-toc" open>
+      <summary>이 단계에서 다루는 내용</summary>
+      <ul>
+        <li><a href="#active-objects">전달 경로가 준비되는 시점</a></li>
+        <li><a href="#input-flow">입력 경로 · 브라우저에서 원격 호스트로</a></li>
+        <li><a href="#screen-flow">화면 경로 · 원격 호스트에서 브라우저로</a></li>
+        <li><a href="#wire-boundaries">네트워크에서 보는 데이터 경계</a></li>
+      </ul>
+    </details>
+
+
+<section>
+<h2 id="active-objects">전달 경로가 준비되는 시점</h2>
+<p><a href="04-handshake.html">04단계의 Guacamole 핸드셰이크</a>에서 Java가 <code>ready</code>를 읽으면 <code>ConfiguredGuacamoleSocket</code>을 감싼 <code>GuacamoleTunnel</code>이 웹앱으로 돌아옵니다. <code>GuacamoleWebSocketTunnelEndpoint.onOpen()</code>은 이 터널을 필드에 저장하고 <code>Session.addMessageHandler()</code>에 브라우저 입력 콜백을 등록합니다. 같은 메서드가 guacd 출력을 읽을 스레드도 전용으로 시작합니다. 각 방향이 자기 루프로 진행되므로 화면 갱신을 읽는 중에도 브라우저 입력을 전달할 수 있습니다.</p>
+<div class="scroll" role="region" aria-label="양방향 스트림의 객체" tabindex="0">
+<table>
+<thead><tr><th scope="col">실행 위치</th><th scope="col">소유 객체</th><th scope="col">협력 객체와 역할</th></tr></thead>
+<tbody>
+<tr><th scope="row">브라우저</th><td><code>Guacamole.Client</code></td><td><code>Guacamole.WebSocketTunnel</code>로 명령 송수신. <code>Guacamole.Display</code>로 레이어와 화면을 갱신.</td></tr>
+<tr><th scope="row">Tomcat</th><td><code>GuacamoleWebSocketTunnelEndpoint</code></td><td><code>Session</code>으로 수신 콜백과 <code>RemoteEndpoint.Basic</code>을 확보. 하나의 <code>GuacamoleTunnel</code>에서 reader와 writer를 획득.</td></tr>
+<tr><th scope="row">guacd 부모</th><td><code>guacd_connection_io_thread_params</code></td><td>수락한 <code>guac_socket</code>과 Unix 소켓 FD 사이에서 두 방향의 바이트를 전달.</td></tr>
+<tr><th scope="row">guacd 자식</th><td><code>guac_user</code>와 <code>guac_client</code></td><td>사용자별 <code>guac_parser</code>와 핸들러가 입력을 해석. RDP 플러그인의 <code>guac_rdp_client</code>와 FreeRDP가 원격 세션을 처리.</td></tr>
+</tbody>
+</table>
+</div>
+<p class="source"><a href="https://github.com/apache/guacamole-client/blob/1.6.0/guacamole-common/src/main/java/org/apache/guacamole/websocket/GuacamoleWebSocketTunnelEndpoint.java#L190-L241">Java 엔드포인트의 터널·핸들러 초기화</a> · <a href="https://github.com/apache/guacamole-server/blob/1.6.0/src/guacd/proc.c#L81-L109">guacd 자식의 사용자 객체 생성</a></p>
+</section>
+
+<section>
+<h2 id="input-flow">입력 경로 · 브라우저에서 원격 호스트로</h2>
+<figure class="diagram">
+<ol class="steps">
+<li><strong>브라우저 이벤트</strong> · 화면의 AngularJS 지시문 <code>guacClient</code>의 콜백이 <code>Client.sendKeyEvent()</code> 또는 <code>Client.sendMouseState()</code>를 호출합니다.</li>
+<li><strong>WebSocket 텍스트 메시지</strong> · <code>WebSocketTunnel.sendMessage()</code>가 <code>Parser.toInstruction()</code>으로 직렬화하고 브라우저의 <code>WebSocket.send()</code>를 호출합니다.</li>
+<li><strong>Java의 쓰기 경로</strong> · <code>Endpoint.onMessage()</code> → <code>FilteredGuacamoleWriter.write()</code> → <code>WriterGuacamoleWriter.writeInstruction()</code> → guacd 소켓.</li>
+<li><strong>guacd 프로세스 경계</strong> · 부모의 <code>guacd_connection_write_thread()</code>가 TCP 소켓에서 읽은 바이트를 사용자별 Unix 소켓에 씁니다. 자식의 <code>guac_user_input_thread()</code>가 다시 명령으로 파싱합니다.</li>
+<li><strong>원격 세션</strong> · libguac의 opcode 핸들러가 사용자의 RDP 입력 콜백을 호출합니다. 플러그인이 큐에 넣은 입력을 RDP 클라이언트 스레드가 꺼내 FreeRDP로 보냅니다.</li>
+</ol>
+<figcaption>한 번의 키 입력이 브라우저의 DOM 이벤트에서 Guacamole 명령으로, 다시 FreeRDP 입력으로 변환됩니다.</figcaption>
+</figure>
+
+<h3>1. 브라우저가 값과 메시지 경계를 정한다</h3>
+<p>화면의 AngularJS 지시문는 <code>Guacamole.Keyboard</code>에서 받은 keysym과 눌림 상태를 <code>sendKeyEvent(1, keysym)</code> 또는 <code>sendKeyEvent(0, keysym)</code>로 전달합니다. <code>Client</code>는 <code>WAITING</code> 또는 <code>CONNECTED</code>에서 입력을 허용하고, <code>tunnel.sendMessage("key", keysym, pressed)</code>를 호출합니다. 마우스는 브라우저 표시 배율로 좌표를 나눠 원격 좌표로 변환한 뒤 버튼 비트 마스크를 만들어 <code>mouse</code> 명령에 담습니다.</p>
+<p><code>WebSocketTunnel.sendMessage()</code>도 터널 상태가 <code>OPEN</code>이나 <code>UNSTABLE</code>인지 검사합니다. 브라우저의 통상적인 한 번의 <code>sendMessage()</code> 호출은 완성된 Guacamole 명령 하나를 WebSocket 메시지 하나로 보냅니다. 예를 들어 keysym 97의 누름은 다음 형식입니다. 길이 접두사는 요소의 유니코드 코드 포인트 수를 나타내며, 끝의 <code>;</code>가 명령 경계입니다.</p>
+<pre><code>3.key,2.97,1.1;</code></pre>
+<p class="source"><a href="https://github.com/apache/guacamole-client/blob/1.6.0/guacamole/src/main/frontend/src/app/client/directives/guacClient.js#L225-L247">마우스 이벤트 등록</a> · <a href="https://github.com/apache/guacamole-client/blob/1.6.0/guacamole/src/main/frontend/src/app/client/directives/guacClient.js#L570-L605">키 입력 콜백</a> · <a href="https://github.com/apache/guacamole-client/blob/1.6.0/guacamole-common-js/src/main/webapp/modules/Client.js#L338-L399">Client의 입력 명령</a> · <a href="https://github.com/apache/guacamole-client/blob/1.6.0/guacamole-common-js/src/main/webapp/modules/Tunnel.js#L948-L960">WebSocketTunnel의 송신</a> · <a href="https://github.com/apache/guacamole-client/blob/1.6.0/guacamole-common-js/src/main/webapp/modules/Parser.js#L324-L346">Parser의 직렬화</a></p>
+
+<h3>2. Java가 Guacamole 명령을 필터링해 TCP 스트림에 쓴다</h3>
+<p>Tomcat의 <code>MessageHandler.Whole&lt;String&gt;</code>은 WebSocket 메시지를 완성된 문자열로 받아 <code>onMessage()</code>에 넘깁니다. 엔드포인트는 <code>tunnel.acquireWriter()</code>로 쓰기 잠금을 얻고 <code>FilteredGuacamoleWriter</code>를 그 위에 씌웁니다. <code>write(char[])</code>는 내부 <code>GuacamoleParser</code>로 명령을 하나씩 구성합니다. 한 문자열에 완성된 명령이 여럿 들어갈 수 있고, 마지막이 미완성 명령이면 이 쓰기 경로에서는 예외를 보고합니다.</p>
+<p><code>GuacamoleFilter.filter()</code>는 빈 opcode를 터널 제어용으로 소비합니다. <code>key</code>, <code>mouse</code>, <code>sync</code>, <code>nop</code>처럼 일반 opcode를 가진 명령은 터널이 가진 writer의 <code>writeInstruction()</code>로 넘깁니다. TCP 구현에서 이 writer는 <code>WriterGuacamoleWriter</code>이며, <code>OutputStreamWriter</code>에 쓰고 <code>flush()</code>합니다. 입력 콜백은 마지막에 <code>tunnel.releaseWriter()</code>를 호출합니다. 읽기와 쓰기에는 각각 별도의 잠금이 있습니다.</p>
+<p class="source"><a href="https://github.com/apache/guacamole-client/blob/1.6.0/guacamole-common/src/main/java/org/apache/guacamole/websocket/GuacamoleWebSocketTunnelEndpoint.java#L299-L355">onMessage와 터널 필터</a> · <a href="https://github.com/apache/guacamole-client/blob/1.6.0/guacamole-common/src/main/java/org/apache/guacamole/protocol/FilteredGuacamoleWriter.java#L58-L100">FilteredGuacamoleWriter</a> · <a href="https://github.com/apache/guacamole-client/blob/1.6.0/guacamole-common/src/main/java/org/apache/guacamole/io/WriterGuacamoleWriter.java#L54-L81">TCP writer와 flush</a> · <a href="https://github.com/apache/guacamole-client/blob/1.6.0/guacamole-common/src/main/java/org/apache/guacamole/net/AbstractGuacamoleTunnel.java#L36-L110">reader/writer 잠금</a></p>
+
+<h3>3. guacd 자식이 RDP 플러그인에 입력을 건넨다</h3>
+<p>guacd 부모는 <code>guac_socket_read()</code>로 받은 바이트를 <code>__write_all()</code>로 Unix 소켓에 전달합니다. 자식의 <code>guac_user_input_thread()</code>가 <code>guac_parser_read()</code>로 명령을 재구성하고 <code>__guac_user_call_opcode_handler()</code>가 <code>__guac_handle_key()</code> 또는 <code>__guac_handle_mouse()</code>를 호출합니다. libguac 핸들러는 문자열 인수를 정수로 바꾸고 <code>guac_user</code>의 함수 포인터를 호출합니다. RDP 플러그인은 사용자 합류 시 쓰기가 허용된 사용자에게 <code>guac_rdp_user_key_handler()</code>와 <code>guac_rdp_user_mouse_handler()</code>를 등록합니다.</p>
+<p>RDP 콜백은 <code>guac_rdp_input_event_enqueue()</code>로 이벤트를 FIFO에 넣고 <code>input_event_queued</code>를 깨웁니다. <code>guac_rdp_handle_input_events()</code>가 RDP 연결 루프에서 큐를 비웁니다. 마우스는 버튼 변화를 RDP 플래그로 바꿔 FreeRDP의 <code>MouseEvent</code>를 호출하고, 키는 <code>guac_rdp_keyboard_update_keysym()</code>가 매핑한 입력을 FreeRDP의 키보드 콜백으로 보냅니다. 이 경계부터 원격 호스트로 흐르는 네트워크 데이터는 RDP입니다.</p>
+<p class="source"><a href="https://github.com/apache/guacamole-server/blob/1.6.0/src/guacd/connection.c#L106-L147">부모의 TCP ↔ Unix 소켓 전달</a> · <a href="https://github.com/apache/guacamole-server/blob/1.6.0/src/libguac/user-handshake.c#L130-L178">사용자 입력 루프</a> · <a href="https://github.com/apache/guacamole-server/blob/1.6.0/src/libguac/user-handlers.c#L180-L199">libguac의 mouse/key 호출</a> · <a href="https://github.com/apache/guacamole-server/blob/1.6.0/src/protocols/rdp/user.c#L81-L93">RDP 콜백 등록</a> · <a href="https://github.com/apache/guacamole-server/blob/1.6.0/src/protocols/rdp/input.c#L38-L98">RDP의 사용자 입력 처리</a> · <a href="https://github.com/apache/guacamole-server/blob/1.6.0/src/protocols/rdp/input-queue.c#L244-L281">FIFO와 이벤트 시그널</a> · <a href="https://github.com/apache/guacamole-server/blob/1.6.0/src/protocols/rdp/rdp.c#L636-L651">RDP 연결 루프의 큐 처리</a> · <a href="https://github.com/apache/guacamole-server/blob/1.6.0/src/protocols/rdp/keyboard.c#L93-L111">FreeRDP KeyboardEvent 호출</a></p>
+</section>
+
+<section>
+<h2 id="screen-flow">화면 경로 · 원격 호스트에서 브라우저로</h2>
+<figure class="diagram">
+<div class="scroll" role="region" aria-label="RDP 화면 갱신과 sync 회신 순서" tabindex="0">
+<table class="sequence">
+<thead><tr><th scope="col">순서</th><th scope="col">원격 호스트</th><th scope="col">guacd 자식·부모</th><th scope="col">Java 웹앱</th><th scope="col">브라우저</th></tr></thead>
+<tbody>
+<tr><th scope="row">1</th><td>RDP 화면 갱신 →</td><td>FreeRDP → <code>guac_display</code></td><td></td><td></td></tr>
+<tr><th scope="row">2</th><td></td><td>화면 명령과 <code>sync</code> →</td><td><code>reader.read()</code> →</td><td></td></tr>
+<tr><th scope="row">3</th><td></td><td></td><td>WS 텍스트 묶음 →</td><td><code>Parser.receive()</code> → <code>Display.flush()</code></td></tr>
+<tr><th scope="row">4</th><td></td><td>← libguac <code>sync</code> 처리</td><td>← 일반 명령 중계</td><td>← <code>sync</code> 회신 전송</td></tr>
+</tbody>
+</table>
+</div>
+<figcaption>화면을 그린 브라우저가 같은 타임스탬프를 회신합니다. libguac은 이를 사용자별 프레임 처리 지연 계산에 사용합니다.</figcaption>
+</figure>
+
+<h3>1. FreeRDP 콜백이 변경 영역을 libguac에 알린다</h3>
+<p>RDP 연결 루프의 <code>guac_rdp_handle_events()</code>가 <code>freerdp_check_event_handles()</code>를 부르면 FreeRDP가 RDP 메시지를 처리합니다. GDI 경로에서 <code>guac_rdp_gdi_begin_paint()</code>는 <code>guac_display</code>의 기본 레이어를 열고 FreeRDP 픽셀 버퍼를 연결합니다. <code>guac_rdp_gdi_end_paint()</code>는 갱신된 사각형을 dirty 영역으로 표시합니다. RDP 루프는 <code>guac_display_render_thread_notify_modified()</code>를 호출하고, RDP 프레임 경계 콜백은 <code>guac_display_render_thread_notify_frame()</code>를 호출합니다.</p>
+<p>렌더 스레드는 <code>guac_display_end_multiple_frames()</code>로 준비된 프레임 처리를 요청합니다. display worker는 화면 구성에 따라 복사나 이미지 등의 Guacamole 그리기 명령을 구성합니다. 이미지 전송 경로는 상황에 맞게 WebP, JPEG, PNG를 선택하며 이미지 스트림은 <code>img</code>, <code>blob</code>, <code>end</code>로 전달될 수 있습니다. 프레임 경계에서 마지막 worker가 <code>guac_client_end_multiple_frames()</code>를 호출하면 <code>guac_protocol_send_sync()</code>가 타임스탬프를 전송합니다. 화면 출력은 <code>client-&gt;socket</code>을 통해 사용자 소켓으로 나갑니다.</p>
+<p class="source"><a href="https://github.com/apache/guacamole-server/blob/1.6.0/src/protocols/rdp/rdp.c#L486-L494">FreeRDP 이벤트 처리</a> · <a href="https://github.com/apache/guacamole-server/blob/1.6.0/src/protocols/rdp/gdi.c#L38-L150">RDP GDI 프레임과 dirty 영역</a> · <a href="https://github.com/apache/guacamole-server/blob/1.6.0/src/libguac/display-render-thread.c#L143-L173">렌더 스레드의 프레임 완료</a> · <a href="https://github.com/apache/guacamole-server/blob/1.6.0/src/libguac/display-worker.c#L340-L442">이미지 선택과 화면 명령 출력</a> · <a href="https://github.com/apache/guacamole-server/blob/1.6.0/src/libguac/client.c#L626-L635">프레임 sync 발행</a></p>
+
+<h3>2. Java 읽기 스레드가 완성된 명령을 묶어서 전송한다</h3>
+<p>guacd 부모의 <code>guacd_connection_io_thread()</code>는 Unix FD를 <code>read()</code>하고, 받은 바이트를 Java 방향 <code>guac_socket_write()</code>와 <code>guac_socket_flush()</code>로 전달합니다. Java 엔드포인트의 읽기 스레드는 <code>tunnel.acquireReader()</code>로 reader를 얻고 터널 UUID부터 한 번 보냅니다. <code>ReaderGuacamoleReader.read()</code>는 길이 접두사와 끝 구분자를 분석하면서 TCP 입력을 필요한 만큼 더 읽고, 완성된 명령 하나를 <code>char[]</code>로 반환합니다.</p>
+<p>엔드포인트는 명령들을 <code>StringBuilder</code>에 추가합니다. <code>reader.available()</code>이 거짓이거나 버퍼 길이가 8192자 이상이면 <code>sendInstruction()</code>이 <code>RemoteEndpoint.Basic.sendText()</code>로 묶음을 보냅니다. 8192는 내보낼 시점을 결정하는 임계값입니다. 명령 하나가 임계값을 넘으면 그 명령 전체를 포함해 보냅니다. <code>available()</code>은 reader에 버퍼링된 문자 또는 읽기 가능 여부를 나타내므로, 다음 완성 명령이 즉시 준비됐는지는 추가 바이트 도착에 달려 있습니다. 같은 <code>remote</code>의 송신 잠금이 화면 전송과 <code>onMessage()</code>의 터널 ping 응답을 직렬화합니다.</p>
+<p class="source"><a href="https://github.com/apache/guacamole-client/blob/1.6.0/guacamole-common/src/main/java/org/apache/guacamole/io/ReaderGuacamoleReader.java#L74-L175">ReaderGuacamoleReader의 명령 경계 복원</a> · <a href="https://github.com/apache/guacamole-client/blob/1.6.0/guacamole-common/src/main/java/org/apache/guacamole/websocket/GuacamoleWebSocketTunnelEndpoint.java#L226-L260">UUID와 화면 묶음의 발송</a> · <a href="https://github.com/apache/guacamole-client/blob/1.6.0/guacamole-common/src/main/java/org/apache/guacamole/websocket/GuacamoleWebSocketTunnelEndpoint.java#L142-L153">WebSocket 송신 잠금</a></p>
+
+<h3>3. 브라우저가 명령을 화면 작업으로 바꾸고 회신한다</h3>
+<p><code>WebSocket.onmessage</code>가 <code>Guacamole.Parser.receive(event.data)</code>를 호출합니다. 파서는 명령마다 <code>oninstruction(opcode, args)</code>를 호출하고, 터널은 빈 opcode를 제외한 명령을 <code>Client</code>에 넘깁니다. <code>Client</code>는 opcode로 <code>instructionHandlers</code>의 함수를 선택합니다. 예를 들어 <code>img</code>가 그릴 레이어와 스트림을 등록하면 <code>blob</code>은 그 스트림에 이미지 조각을 넣고, <code>end</code>는 끝을 알립니다. <code>Display.drawStream()</code>은 브라우저가 지원하는 이미지 디코딩 경로를 사용해 대상 레이어에 그릴 작업을 예약합니다.</p>
+<p><code>sync</code> 핸들러는 <code>Display.flush()</code>로 지금까지의 작업을 프레임 큐에 올립니다. 첫 <code>sync</code>를 처리한 시점에는 <code>WAITING</code>이 <code>CONNECTED</code>로 바뀝니다. 해당 프레임의 작업을 실행한 뒤 호출되는 완료 콜백이 <code>tunnel.sendMessage("sync", timestamp)</code>로 응답합니다. 이미지 디코딩 등 작업이 대기 중이면 회신도 늦어질 수 있습니다. libguac은 <code>__guac_handle_sync()</code>에서 회신으로 처리 지연을 추정할 수 있습니다.</p>
+<p class="source"><a href="https://github.com/apache/guacamole-client/blob/1.6.0/guacamole-common-js/src/main/webapp/modules/Tunnel.js#L969-L1023">브라우저 메시지 파싱</a> · <a href="https://github.com/apache/guacamole-client/blob/1.6.0/guacamole-common-js/src/main/webapp/modules/Client.js#L1398-L1414">img 핸들러</a> · <a href="https://github.com/apache/guacamole-client/blob/1.6.0/guacamole-common-js/src/main/webapp/modules/Display.js#L909-L948">이미지 작업 예약</a> · <a href="https://github.com/apache/guacamole-client/blob/1.6.0/guacamole-common-js/src/main/webapp/modules/Client.js#L1654-L1683">sync와 상태 변경</a> · <a href="https://github.com/apache/guacamole-server/blob/1.6.0/src/libguac/user-handlers.c#L106-L161">서버의 처리 지연 계산</a></p>
+</section>
+
+<section>
+<h2 id="wire-boundaries">네트워크에서 보는 데이터 경계</h2>
+<div class="scroll" role="region" aria-label="전달 구간별 네트워크 표현" tabindex="0">
+<table>
+<thead><tr><th scope="col">구간</th><th scope="col">전달 단위</th><th scope="col">관찰 위치</th></tr></thead>
+<tbody>
+<tr><th scope="row">브라우저 ↔ Tomcat 또는 역방향 프록시</th><td>WS/WSS 메시지에 Guacamole 텍스트가 실립니다. Java가 보낸 메시지 하나에 화면 명령이 여럿 들어갈 수 있습니다.</td><td>브라우저 Network → WS → Messages. WSS에서도 브라우저가 복호화한 메시지를 표시합니다.</td></tr>
+<tr><th scope="row">Tomcat ↔ guacd 부모</th><td>TCP 바이트 스트림에 Guacamole 명령이 이어집니다. TCP의 세그먼트와 읽기 크기는 명령 경계와 독립적으로 결정됩니다. 배포 설정에 따라 TLS로 감쌉니다.</td><td>양쪽 호스트에서 소켓 상태와 송수신량을 확인합니다. 접속 시 guacd 호스트의 실제 포트를 기준으로 봅니다.</td></tr>
+<tr><th scope="row">guacd 부모 ↔ 자식</th><td>프로세스 간 AF_UNIX 스트림입니다. Guacamole 명령이 같은 호스트의 FD를 통과합니다.</td><td>guacd 호스트의 프로세스와 Unix 소켓에서 관찰합니다.</td></tr>
+<tr><th scope="row">guacd RDP 플러그인 ↔ 원격 호스트</th><td>FreeRDP가 협상한 RDP 전송에 입력과 화면 갱신이 흐릅니다. 직접 접속의 일반적인 기본 포트는 TCP 3389입니다.</td><td>guacd 쪽에서 원격 호스트로 향하는 연결을 확인합니다. 방화벽·라우팅을 확인할 대상도 이 구간의 송수신 호스트입니다.</td></tr>
+</tbody>
+</table>
+</div>
+<p>역방향 프록시를 사용하면 브라우저와 프록시, 프록시와 Tomcat에 각각 연결이 있습니다. TLS 종료 위치가 어디든 <code>Guacamole.Client</code>의 메시지 형식과 웹앱 엔드포인트의 중계 역할은 동일합니다. 느린 브라우저까지의 송신이 밀리면 동기식 <code>Basic.sendText()</code>가 지연되고, 같은 <code>remote</code>의 잠금으로 보내는 ping 응답도 뒤따라 기다릴 수 있습니다.</p>
+<p class="source"><a href="https://guacamole.apache.org/doc/1.6.0/gug/reverse-proxy.html">Apache Guacamole 역방향 프록시 문서</a> · <a href="https://guacamole.apache.org/doc/1.6.0/gug/protocol-reference.html">Guacamole 프로토콜 명령 레퍼런스</a> · <a href="https://guacamole.apache.org/doc/1.6.0/gug/configuring-guacamole.html#rdp">RDP 연결 설정</a></p>
+<details>
+<summary>직접 확인 · 키 입력과 화면 회신을 시간순으로 찾기</summary>
+<p>사용할 수 있는 테스트 원격 데스크톱에 접속합니다. DevTools의 WebSocket 메시지에서 키를 눌렀다 뗀 시점의 <code>key</code> 명령 두 건을 찾습니다. 화면을 바꾸면 수신 메시지에서 <code>sync</code>를 찾고, 송신 목록에서 같은 타임스탬프의 응답을 확인합니다. 브라우저가 이미 같은 타임스탬프에 회신했다면 중복 회신을 생략합니다.</p>
+</details>
+</section>
+    <div class="pagination" role="navigation" aria-label="과정 탐색"><a rel="prev" href="04-handshake.html">← 핸드셰이크와 원격 연결</a><a rel="next" href="06-keepalive.html">Keep-alive와 타임아웃 →</a></div>
+  </main>
+</div>
+</body>
+</html>

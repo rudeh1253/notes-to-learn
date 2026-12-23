@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>HTTP 폴백과 스트리밍 터널 · Apache Guacamole</title>
+<link rel="stylesheet" href="assets/course.css">
+</head>
+<body>
+<a class="skip" href="#main">본문으로 건너뛰기</a>
+<header>
+  <div class="top"><a class="brand" href="index.html">Apache Guacamole</a><span class="version">소스 기준 1.6.0</span></div>
+</header>
+<div class="layout">
+  <nav aria-label="과정 목차">
+    <strong>학습 목차</strong>
+    <ul>
+      <li><a href="index.html">과정 개요</a></li>
+      <li><a href="01-login.html"><span class="nav-number">01</span>로그인과 요청 구성</a></li>
+      <li><a href="02-websocket.html"><span class="nav-number">02</span>WebSocket 수락과 권한</a></li>
+      <li><a href="03-guacd-socket.html"><span class="nav-number">03</span>guacd TCP 소켓</a></li>
+      <li><a href="04-handshake.html"><span class="nav-number">04</span>핸드셰이크와 원격 연결</a></li>
+      <li><a href="05-relay.html"><span class="nav-number">05</span>화면과 입력 전달</a></li>
+      <li><a href="06-keepalive.html"><span class="nav-number">06</span>Keep-alive와 타임아웃</a></li>
+      <li><a href="07-close.html"><span class="nav-number">07</span>종료와 자원 정리</a></li>
+      <li><a href="08-http-fallback.html" aria-current="page"><span class="nav-number">08</span>HTTP 폴백</a></li>
+    </ul>
+  </nav>
+  <main id="main">
+    <div class="kicker">대체 전송 · 08</div>
+    <h1>HTTP 폴백과 스트리밍 터널</h1>
+    <p class="lead">브라우저가 WebSocket 터널을 확정하지 못하면 Guacamole은 조건에 따라 HTTP 터널을 새로 시도합니다. 이 방식은 읽기와 쓰기를 여러 HTTP 요청으로 나누면서, Java 웹앱 안의 동일한 터널과 guacd 소켓을 계속 사용합니다.</p>
+    <details class="page-toc" open>
+      <summary>이 단계에서 다루는 내용</summary>
+      <ul>
+        <li><a href="#fallback-decision">ChainedTunnel이 전송 방식을 고르는 순간</a></li>
+        <li><a href="#http-session">HTTP 요청 세 종류와 터널 맵</a></li>
+        <li><a href="#http-streaming">겹치는 읽기 요청과 쓰기 큐</a></li>
+        <li><a href="#http-network">프록시와 여러 웹앱 인스턴스</a></li>
+      </ul>
+    </details>
+
+
+<section>
+  <h2 id="fallback-decision">ChainedTunnel이 전송 방식을 고르는 순간</h2>
+  <figure class="diagram">
+    <div class="decision">
+      <div class="node browser center"><b>ManagedClient → ChainedTunnel</b><small>WebSocketTunnel, HTTPTunnel 순으로 생성</small></div>
+      <div class="edge" aria-hidden="true">↓</div>
+      <div class="node browser center"><b>attach(WebSocketTunnel)</b><small>콜백 설치 · 같은 connect 데이터로 접속</small></div>
+      <div class="branch"><span>↙ OPEN 또는 명령 수신</span><div class="node browser"><b>commit_tunnel()</b><small>현재 터널의 콜백을 상위 사용자 콜백으로 교체</small></div></div>
+      <div class="branch"><span>확정 전 실패 ↘</span><div class="node java"><b>failTunnel(status)</b><small>UPSTREAM_TIMEOUT이면 중단<br>남은 후보가 있으면 attach(HTTPTunnel)</small></div></div>
+    </div>
+    <figcaption>웹앱의 브라우저 클라이언트는 WebSocket API가 없으면 처음부터 HTTP 터널을 생성합니다.</figcaption>
+  </figure>
+  <p><code>ChainedTunnel.connect(data)</code>가 처음 접속할 때 <code>attach()</code>는 브라우저 상위 객체의 <code>disconnect</code>와 <code>sendMessage</code>를 현재 후보 터널에 연결합니다. 확정 전 <code>onerror</code>나 <code>CLOSED</code>를 받으면 <code>failTunnel()</code>이 후보 목록을 살펴봅니다. <code>UPSTREAM_TIMEOUT</code> 상태가 전달된 경우에는 후보를 비웁니다. 다른 후보가 있으면 기존 터널의 내부 콜백을 떼고, 동일한 접속 문자열로 새 후보에 <code>connect()</code>를 호출합니다.</p>
+  <p><code>commit_tunnel()</code>은 <code>OPEN</code> 또는 명령의 최초 관찰 시 실행됩니다. 이때 후보 전환용 콜백을 사용자 콜백으로 바꾸므로 이후의 실패는 호출자에 전달됩니다. HTTP 폴백이 실행되면 HTTP 연결 요청이 다시 권한을 확인하고 자기 소켓을 만듭니다. <a href="02-websocket.html">WebSocket 확정 시점</a>에서 <code>101</code>과 터널 <code>OPEN</code>의 차이를 확인할 수 있습니다.</p>
+  <p class="source"><a href="https://github.com/apache/guacamole-client/blob/1.6.0/guacamole/src/main/frontend/src/app/client/types/ManagedClient.js#L365-L384">ManagedClient.js · 전송 후보</a><a href="https://github.com/apache/guacamole-client/blob/1.6.0/guacamole-common-js/src/main/webapp/modules/Tunnel.js#L1091-L1223">ChainedTunnel · attach, fail, commit</a></p>
+</section>
+
+<section>
+  <h2 id="http-session">HTTP 요청 세 종류와 터널 맵</h2>
+  <figure class="diagram">
+    <div class="scroll" role="region" tabindex="0" aria-label="HTTP 터널 시퀀스">
+      <table class="sequence">
+        <thead><tr><th scope="col">단계</th><th scope="col">브라우저</th><th scope="col">웹앱</th><th scope="col">guacd</th></tr></thead>
+        <tbody>
+          <tr><th scope="row">생성</th><td colspan="2" class="message browser right">POST /tunnel?connect · 토큰과 접속 설정 →</td><td></td></tr>
+          <tr><th scope="row">협상</th><td></td><td colspan="2" class="message java right">createTunnel() → TCP + Guacamole 핸드셰이크</td></tr>
+          <tr><th scope="row">등록</th><td colspan="2" class="message browser left">← 200 · UUID와 Guacamole-Tunnel-Token</td><td></td></tr>
+          <tr><th scope="row">읽기</th><td colspan="2" class="message browser right">GET /tunnel?read:UUID:N →</td><td class="message native local">같은 TCP</td></tr>
+          <tr><th scope="row">응답</th><td colspan="2" class="message browser left">← 스트리밍 응답 · 화면 명령과 0.;</td><td></td></tr>
+          <tr><th scope="row">쓰기</th><td colspan="2" class="message browser right">POST /tunnel?write:UUID →</td><td class="message native local">같은 TCP</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <figcaption><code>connect</code>가 Java 터널 하나를 만들고, 이후 <code>read</code>와 <code>write</code>는 헤더의 토큰으로 그 객체를 다시 찾습니다. <code>N</code>은 브라우저가 읽을 때마다 증가시키는 요청 번호입니다.</figcaption>
+  </figure>
+  <ol class="steps">
+    <li><strong>요청과 인증.</strong> <code>Guacamole.HTTPTunnel.connect()</code>는 <code>XMLHttpRequest</code>를 만들고 URL 인코딩된 접속 문자열을 POST 본문에 넣습니다. Guice의 <code>TunnelModule</code>이 <code>/tunnel</code>을 <code>RestrictedGuacamoleHTTPTunnelServlet</code>에 매핑합니다. <code>doConnect()</code>가 요청을 <code>HTTPTunnelRequest</code>에 담아 <code>TunnelRequestService.createTunnel()</code>에 넘깁니다. 권한과 guacd 연결은 WebSocket 경로와 같은 서비스에서 처리합니다.</li>
+    <li><strong>등록과 조회.</strong> <code>GuacamoleHTTPTunnelServlet.handleTunnelRequest()</code>는 새 터널에 대해 별도 임의 토큰을 만들고 <code>registerTunnel(tunnelSessionToken, tunnel)</code>로 등록합니다. 응답 본문에는 UUID, <code>Guacamole-Tunnel-Token</code> 헤더에는 이후 요청용 토큰을 넣습니다. 브라우저는 둘을 읽은 뒤 터널을 <code>OPEN</code>으로 전환합니다.</li>
+    <li><strong>후속 요청.</strong> <code>GET ?read:UUID:N</code>과 <code>POST ?write:UUID</code>에는 앞에서 받은 <code>Guacamole-Tunnel-Token</code> 헤더가 포함됩니다. 서버는 쿼리 접두사로 작업을 구분하고, 헤더 값으로 등록된 Java 터널을 찾습니다.</li>
+  </ol>
+  <p class="source"><a href="https://github.com/apache/guacamole-client/blob/1.6.0/guacamole-common-js/src/main/webapp/modules/Tunnel.js#L658-L723">HTTPTunnel · connect와 read 요청</a><a href="https://github.com/apache/guacamole-client/blob/1.6.0/guacamole/src/main/java/org/apache/guacamole/tunnel/TunnelModule.java#L87-L95">서블릿 매핑</a><a href="https://github.com/apache/guacamole-client/blob/1.6.0/guacamole/src/main/java/org/apache/guacamole/tunnel/http/RestrictedGuacamoleHTTPTunnelServlet.java#L50-L59">인증된 터널 생성</a><a href="https://github.com/apache/guacamole-client/blob/1.6.0/guacamole-common/src/main/java/org/apache/guacamole/servlet/GuacamoleHTTPTunnelServlet.java#L269-L324">connect·read·write 분기</a><a href="https://guacamole.apache.org/doc/1.6.0/gug/guacamole-common.html#http-tunnel">공식 문서 · HTTP 터널</a></p>
+</section>
+
+<section>
+  <h2 id="http-streaming">겹치는 읽기 요청과 쓰기 큐</h2>
+  <h3>읽기 응답의 소유권 인계</h3>
+  <p><code>doRead()</code>는 <code>tunnel.acquireReader()</code>로 reader 락을 얻습니다. <code>reader.read()</code>의 결과를 UTF-8 응답으로 쓰고, 즉시 읽을 데이터가 없으면 <code>flush()</code>와 <code>response.flushBuffer()</code>를 호출해 현재까지의 바이트를 내보냅니다. 브라우저의 <code>handleResponse()</code>가 스트리밍 중인 <code>responseText</code>를 <code>Parser</code>에 공급하고, 현재 응답이 아직 끝나기 전 다음 읽기 요청을 준비할 수 있습니다.</p>
+  <p>다른 읽기 스레드가 락을 기다리면 <code>hasQueuedReaderThreads()</code>가 현재 <code>doRead()</code> 루프를 끝내게 합니다. 서버는 빈 opcode의 <code>0.;</code> 마커를 쓰고 <code>releaseReader()</code>를 호출합니다. 브라우저는 마커를 받은 뒤 다음 응답으로 인계합니다. 이 마커는 개별 응답의 경계이며, guacd EOF일 때는 서블릿이 추가로 터널을 맵에서 제거하고 <code>close()</code>를 호출합니다.</p>
+  <h3>쓰기는 별도 락과 HTTP 요청 사용</h3>
+  <p><code>HTTPTunnel.sendMessage()</code>는 명령을 큐에 쌓고 <code>sendPendingMessages()</code>를 호출합니다. 쓰기 요청이 진행 중이면 쌓아 두었다가 완료 콜백에서 다시 전송합니다. 서버는 <code>doWrite()</code>에서 <code>acquireWriter()</code>로 별도 writer 락을 얻고 POST 본문의 명령을 기존 guacd 소켓에 씁니다. 읽기와 쓰기가 동시에 진행돼도 양쪽은 같은 <code>GuacamoleTunnel</code>을 참조합니다.</p>
+  <p>HTTP 터널은 열린 뒤 약 500ms마다 Guacamole <code>nop</code>을 쓰기 경로로 보냅니다. 이는 HTTP 터널 구현 자체의 연결 확인 동작이고 웹앱이 직접 되돌려 주는 WebSocket <code>ping</code>과 경로가 다릅니다. 명시적 <code>Guacamole.Client.disconnect()</code>는 HTTP 경로에서도 <code>disconnect</code> 명령을 전송 시도한 뒤 로컬 상태를 닫습니다.</p>
+  <p class="source"><a href="https://github.com/apache/guacamole-client/blob/1.6.0/guacamole-common/src/main/java/org/apache/guacamole/servlet/GuacamoleHTTPTunnelServlet.java#L387-L493">서블릿 읽기와 인계</a><a href="https://github.com/apache/guacamole-client/blob/1.6.0/guacamole-common-js/src/main/webapp/modules/Tunnel.js#L516-L645">브라우저의 스트리밍 파싱</a><a href="https://github.com/apache/guacamole-client/blob/1.6.0/guacamole-common-js/src/main/webapp/modules/Tunnel.js#L432-L488">쓰기 큐</a><a href="https://github.com/apache/guacamole-client/blob/1.6.0/guacamole-common/src/main/java/org/apache/guacamole/servlet/GuacamoleHTTPTunnelServlet.java#L518-L576">POST 본문 전달</a><a href="https://github.com/apache/guacamole-client/blob/1.6.0/guacamole-common-js/src/main/webapp/modules/Tunnel.js#L705-L728">HTTP 터널 nop과 종료</a></p>
+</section>
+
+<section>
+  <h2 id="http-network">프록시와 여러 웹앱 인스턴스</h2>
+  <ul>
+    <li><strong>스트리밍 응답 버퍼링.</strong> 프록시가 읽기 응답을 버퍼에 보관하면 Java가 flush한 뒤에도 브라우저의 <code>responseText</code>가 늦게 갱신됩니다. 공식 Nginx 예에서는 HTTP 터널의 원활한 스트리밍을 위해 <code>proxy_buffering off</code>를 설정합니다. Network에서 응답이 진행 중인 상태로 명령이 도착하는지 확인합니다.</li>
+    <li><strong>백엔드 라우팅.</strong> HTTP 터널 맵과 그 안의 소켓은 생성한 JVM 안에 있습니다. 로드밸런서 뒤에 웹앱 인스턴스가 여러 개라면 로그인 토큰이 유효한 인스턴스에서 connect 요청이 처리되고, 해당 read/write도 같은 터널을 찾을 수 있도록 라우팅돼야 합니다. 접속 직후 후속 요청만 실패하면 Tomcat 인스턴스별 로그와 터널 토큰 전달 여부를 함께 확인합니다.</li>
+    <li><strong>브라우저와 Java의 연결 수.</strong> 여러 읽기·쓰기 요청은 브라우저와 앞단의 HTTP 연결 재사용이나 동시성 정책에 따라 운반됩니다. 웹앱→guacd 경계의 소켓은 터널당 이미 만들어 둔 연결이며 HTTP 요청 하나마다 새로 협상하지 않습니다.</li>
+  </ul>
+  <p class="source"><a href="https://guacamole.apache.org/doc/1.6.0/gug/reverse-proxy.html">공식 문서 · HTTP 스트리밍과 프록시 설정</a><a href="https://github.com/apache/guacamole-client/blob/1.6.0/guacamole-common/src/main/java/org/apache/guacamole/servlet/GuacamoleHTTPTunnelMap.java">GuacamoleHTTPTunnelMap.java</a></p>
+  <details><summary>HTTP 읽기 요청이 끝날 때마다 원격 접속도 다시 열리나요?</summary><p><code>0.;</code>을 받고 응답이 바뀌어도 다음 요청은 토큰으로 기존 Java 터널과 reader를 찾아갑니다. guacd와 새로 협상하는 지점은 <code>doConnect()</code>입니다. guacd EOF가 발생한 경우에는 서블릿이 그 터널을 닫고 맵에서 제거합니다.</p></details>
+</section>
+    <div class="pagination" role="navigation" aria-label="과정 탐색"><a rel="prev" href="07-close.html">← 종료와 자원 정리</a></div>
+  </main>
+</div>
+</body>
+</html>

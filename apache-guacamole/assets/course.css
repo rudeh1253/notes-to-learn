@@ -1,0 +1,167 @@
+@font-face {
+  font-family: "Noto Sans KR Embedded";
+  font-style: normal;
+  font-weight: 400 800;
+  font-display: swap;
+  unicode-range: U+AC00-D7A3;
+  src: url("noto-sans-kr.woff2") format("woff2");
+}
+
+  :root {
+    color-scheme: light dark;
+    --bg: #f7f8fa; --paper: #fff; --subtle: #f0f2f6; --ink: #1c2230;
+    --muted: #556176; --line: #dce1eb; --blue: #294ec9; --blue-bg: #e9eeff;
+    --violet: #6135b8; --violet-bg: #f0eaff; --green: #16663c; --green-bg: #e5f5eb;
+    --amber: #805100; --amber-bg: #fff1d7;
+    --mono: "JetBrains Mono", "D2Coding", Consolas, "Noto Sans KR Embedded", monospace;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #0e1118; --paper: #161c28; --subtle: #202736; --ink: #e8edf6;
+      --muted: #aab5c8; --line: #303b50; --blue: #99afff; --blue-bg: #232f53;
+      --violet: #c9afff; --violet-bg: #31234f; --green: #8bdcb0; --green-bg: #173528;
+      --amber: #f4c775; --amber-bg: #3a2d16;
+    }
+  }
+  * { box-sizing: border-box }
+  html { scroll-padding-top: 76px }
+  body {
+    margin: 0; background: var(--bg); color: var(--ink);
+    font: 16px/1.72 "Pretendard", "Noto Sans KR", "Apple SD Gothic Neo", "Malgun Gothic", "Noto Sans KR Embedded", system-ui, sans-serif;
+    word-break: keep-all; overflow-wrap: anywhere;
+  }
+  a { color: var(--blue); text-underline-offset: .2em }
+  a:focus-visible, button:focus-visible, summary:focus-visible, [tabindex="0"]:focus-visible {
+    outline: 3px solid var(--blue); outline-offset: 3px;
+  }
+  .skip { position: fixed; left: 12px; top: -100px; z-index: 5; background: var(--paper); padding: 8px }
+  .skip:focus { top: 8px }
+  header { position: sticky; top: 0; z-index: 2; background: var(--paper); border-bottom: 1px solid var(--line) }
+  .top { min-height: 56px; max-width: 1300px; padding: 8px 24px; margin: auto; display: flex; align-items: center; justify-content: space-between; gap: 12px }
+  .brand { color: var(--ink); font-weight: 750; text-decoration: none }
+  .version, .kicker { color: var(--blue); font: 600 .81rem/1.45 var(--mono) }
+  .layout { max-width: 1300px; margin: auto; display: grid; grid-template-columns: 230px minmax(0, 1fr) }
+  nav { position: sticky; top: 56px; align-self: start; max-height: calc(100vh - 56px); overflow: auto; padding: 34px 20px; border-right: 1px solid var(--line) }
+  nav strong { font-size: .78rem; color: var(--muted) }
+  nav ul { list-style: none; margin: 8px 0 0; padding: 0 }
+  nav a { display: block; color: var(--ink); padding: 7px 9px; font-size: .9rem; text-decoration: none; border-radius: 7px }
+  nav a:hover, nav a[aria-current="location"] { background: var(--blue-bg); color: var(--blue) }
+  main { min-width: 0; padding: 42px clamp(22px, 4vw, 56px) 84px }
+  h1, h2, h3 { line-height: 1.3; letter-spacing: -.025em }
+  h1 { font-size: clamp(2rem, 4.5vw, 3.3rem); margin: 10px 0 16px }
+  h2 { font-size: clamp(1.45rem, 3vw, 2rem); margin: 0 0 14px }
+  h3 { font-size: 1.14rem; margin: 28px 0 8px }
+  section { margin-top: 48px; padding-top: 24px; border-top: 1px solid var(--line) }
+  p { margin: 10px 0 }
+  .lead { max-width: 72ch; font-size: 1.11rem; color: var(--muted) }
+  .source, figcaption { font-size: .86rem; color: var(--muted); margin: 12px 0 0 }
+  .source a { display: inline-block; margin-right: .7em }
+  code { padding: .1em .35em; background: var(--subtle); border-radius: 4px; font: .88em var(--mono) }
+  pre { background: #111827; color: #e6edf9; border-radius: 10px; padding: 15px 17px; overflow: auto; margin: 0; font-size: .95rem }
+  pre code { background: transparent; padding: 0; color: inherit; font-size: inherit; line-height: 1.55 }
+  figure, .callout, details, .lab { margin: 18px 0; background: var(--paper); border: 1px solid var(--line); border-radius: 12px; padding: 16px 18px }
+  .callout { background: var(--violet-bg); border-left: 4px solid var(--violet) }
+  .callout > p:first-child { margin-top: 0 }
+  .callout > p:last-child { margin-bottom: 0 }
+  .architecture { display: grid; grid-template-columns: 1fr .72fr 1fr .72fr 1fr .64fr 1fr; align-items: center; gap: 7px }
+  .node { min-width: 0; padding: 10px 8px; border-radius: 9px; text-align: center; background: var(--subtle); border: 1px solid var(--line) }
+  .node b, .node small { display: block }
+  .node small, .edge small { color: var(--muted); line-height: 1.35; margin-top: 3px }
+  .browser { background: var(--blue-bg); color: var(--blue) }
+  .java { background: var(--violet-bg); color: var(--violet) }
+  .native { background: var(--green-bg); color: var(--green) }
+  .edge { text-align: center; color: var(--muted) }
+  .edge span { display: block; font-size: 1.4rem; line-height: 1.05 }
+  .edge .vertical { display: none }
+  .scroll { overflow: auto; padding: 4px }
+  table { width: 100%; border-collapse: collapse; font-size: .9rem; line-height: 1.55 }
+  th, td { text-align: left; padding: 9px 10px; vertical-align: top; border-bottom: 1px solid var(--line) }
+  thead th { background: var(--subtle); font-weight: 730 }
+  tbody tr:last-child > * { border-bottom: 0 }
+  .sequence { min-width: 650px; table-layout: fixed; border-spacing: 0 5px; border-collapse: separate }
+  .sequence th, .sequence td { text-align: center; vertical-align: middle; padding: 6px 5px; border: 0 }
+  .sequence .message { font: 600 .78rem/1.5 var(--mono); border-radius: 7px; text-align: center; background: var(--subtle) }
+  .sequence .message.browser { background: var(--blue-bg) }
+  .sequence .message.java { background: var(--violet-bg) }
+  .sequence .message.native { background: var(--green-bg) }
+  .sequence .left { box-shadow: inset 3px 0 currentColor }
+  .sequence .right { box-shadow: inset -3px 0 currentColor }
+  .sequence .local { border: 1px dashed var(--line) }
+  .matrix { min-width: 620px }
+  .decision { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; max-width: 680px; margin: auto }
+  .decision .center { grid-column: 1 / -1; justify-self: center }
+  .decision .edge { grid-column: 1 / -1 }
+  .decision .branch span { display: block; text-align: center; color: var(--muted); font-size: .88rem; padding-bottom: 5px }
+  .path { display: block; color: var(--muted); font: .78rem/1.5 var(--mono); margin: 12px 0 5px }
+  .lab ol { margin-bottom: 4px }
+  li + li { margin-top: 5px }
+  @media (max-width: 850px) {
+    .layout { display: block }
+    nav { position: static; max-height: none; border: 0; border-bottom: 1px solid var(--line); padding: 10px 20px }
+    nav ul { display: flex; flex-wrap: wrap; gap: 2px 4px; margin: 0 }
+    main { padding-top: 28px }
+  }
+  @media (max-width: 650px) {
+    .architecture { grid-template-columns: 1fr; gap: 5px }
+    .edge .horizontal { display: none }
+    .edge .vertical { display: inline }
+    .edge small { margin-left: .3em }
+    figure { padding: 12px }
+  }
+  @media print {
+    header { position: static }
+    .layout { display: block }
+    nav, .page-toc, .pagination { display: none }
+    main { padding: 0 }
+    figure { break-inside: avoid }
+    .sequence, .matrix { min-width: 0 }
+  }
+
+nav a { display: flex; align-items: baseline; gap: 8px }
+nav a[aria-current="page"] { background: var(--blue-bg); color: var(--blue); font-weight: 700 }
+.nav-number { flex: 0 0 2ch; white-space: nowrap; color: var(--muted); font: .75rem var(--mono) }
+nav a[aria-current="page"] .nav-number { color: inherit }
+.page-toc { margin: 20px 0 0; padding: 10px 14px; font-size: .9rem }
+.page-toc ul { display: flex; flex-wrap: wrap; gap: 4px 24px; padding-left: 19px; margin: 6px 0 2px }
+.page-toc li { margin: 0 }
+.lesson-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px }
+.lesson-card {
+  display: block; padding: 16px 18px; color: var(--ink); text-decoration: none;
+  background: var(--paper); border: 1px solid var(--line); border-radius: 12px;
+}
+.lesson-card:hover { border-color: var(--blue); background: var(--blue-bg) }
+.lesson-card h3 { color: var(--blue); margin: 5px 0 }
+.lesson-card p { color: var(--muted); font-size: .91rem; margin-bottom: 0 }
+.steps { list-style: none; counter-reset: step; padding: 0 }
+.steps > li {
+  counter-increment: step; position: relative; padding: 10px 12px 10px 44px;
+  background: var(--subtle); border: 1px solid var(--line); border-radius: 8px;
+}
+.steps > li::before {
+  content: counter(step); position: absolute; top: 11px; left: 12px;
+  width: 22px; height: 22px; display: grid; place-items: center; border-radius: 50%;
+  background: var(--blue-bg); color: var(--blue); font: 700 .78rem var(--mono);
+}
+.steps > li + li { margin-top: 13px }
+.steps > li + li::after {
+  content: ""; position: absolute; left: 22px; top: -14px; height: 13px;
+  border-left: 2px solid var(--blue);
+}
+figure > .steps { margin: 0 }
+.sequence thead th:first-child { width: 16% }
+.sequence tbody td:not(.message):not(:empty) {
+  background: var(--subtle); border-radius: 6px;
+}
+.diagram .sequence .browser, .diagram .sequence .java, .diagram .sequence .native { font-weight: 650 }
+.pagination { display: flex; justify-content: space-between; align-items: start; gap: 14px; margin-top: 36px; padding-top: 20px; border-top: 1px solid var(--line) }
+.pagination a { max-width: 48% }
+.pagination a:last-child { margin-left: auto; text-align: right }
+@media (max-width: 650px) {
+  .lesson-grid { grid-template-columns: 1fr }
+  nav a { padding: 5px 7px }
+  .sequence th, .sequence td { padding-inline: 6px }
+  .diagram:has(.sequence)::before {
+    content: "표를 가로로 이동해 전체를 볼 수 있습니다.";
+    display: block; margin: 0 4px 6px; color: var(--muted); font-size: .78rem;
+  }
+}
